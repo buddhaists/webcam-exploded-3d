@@ -1,0 +1,2288 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Webcam 3D 立體拆解互動實驗室</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #0d131f;
+      --card: #151e2e;
+      --border: rgba(148, 163, 184, 0.24);
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --primary: #38bdf8;
+      --primary-foreground: #082f49;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #glCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    #glCanvas:active {
+      cursor: grabbing;
+    }
+    .glass-panel {
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    input[type="range"] {
+      accent-color: var(--primary);
+    }
+    /* Custom thin scrollbar for inspector */
+    .thin-scroll::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 999px;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .rec-dot {
+      animation: pulseDot 1.2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased relative w-full h-screen overflow-hidden">
+
+  <!-- Full-Viewport 3D WebGL Canvas -->
+  <canvas id="glCanvas"></canvas>
+
+  <!-- 3D Projected Hover / Interaction Callout -->
+  <div id="hoverLabel" class="pointer-events-none fixed z-20 hidden px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)]/90 glass-panel shadow-lg text-xs font-medium text-[var(--foreground)] whitespace-nowrap -translate-x-1/2 -translate-y-full -mt-3 transition-opacity duration-150">
+    <span id="hoverTitle"></span>
+    <span id="hoverSub" class="ml-1.5 text-[var(--muted-foreground)] font-normal"></span>
+  </div>
+
+  <!-- Speech / Action Bubble for Interactive Characters & Events -->
+  <div id="eventToast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-30 hidden max-w-[90vw] sm:max-w-md px-3.5 py-2 rounded-xl border border-[var(--primary)]/50 bg-[var(--card)]/95 glass-panel shadow-xl text-xs text-[var(--foreground)] flex items-center gap-2.5">
+    <span id="toastBadge" class="px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold shrink-0"></span>
+    <span id="toastText" class="leading-snug"></span>
+  </div>
+
+  <!-- Top Navigation & Status Bar -->
+  <header class="fixed top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)]/85 glass-panel shadow-md min-w-0">
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span id="recIndicator" class="w-2.5 h-2.5 rounded-full bg-red-500 rec-dot"></span>
+        <span class="font-semibold text-xs sm:text-sm tracking-tight truncate">ProCam 4K · Webcam 立體拆解實驗室</span>
+      </div>
+      <span class="hidden md:inline-block h-3.5 w-px bg-[var(--border)]"></span>
+      <span id="fpsReadout" class="hidden md:inline-block font-mono text-xs tabular-nums text-[var(--muted-foreground)]">WebGL 60 FPS</span>
+    </div>
+
+    <div class="pointer-events-auto flex items-center gap-1.5">
+      <button id="btnAudio" type="button" title="開關合成音效 (Web Audio)" class="px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)]/85 glass-panel hover:border-[var(--primary)] text-xs font-medium flex items-center gap-1.5 shadow-md transition">
+        <span id="audioIcon">🔇</span>
+        <span class="hidden sm:inline" id="audioLabel">音效關閉</span>
+      </button>
+      <button id="btnResetCam" type="button" class="px-3 py-1.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 shadow-md transition">
+        <span>↺</span>
+        <span>回到全景</span>
+      </button>
+      <button id="btnToggleHUD" type="button" class="px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)]/85 glass-panel hover:border-[var(--primary)] text-xs font-medium shadow-md transition">
+        <span id="hudToggleText">儀表板</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Left / Bottom-Left Interactive Controls Dock -->
+  <aside id="leftDock" class="fixed left-2.5 bottom-2.5 z-20 w-[calc(100vw-1.25rem)] sm:w-72 max-h-[48vh] sm:max-h-[calc(100vh-5.5rem)] overflow-y-auto thin-scroll rounded-2xl border border-[var(--border)] bg-[var(--card)]/88 glass-panel shadow-xl p-3 space-y-3 text-xs">
+    <!-- Explode Control -->
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold text-[var(--foreground)]">立體拆解程度 (Explode)</span>
+        <span id="explodeVal" class="font-mono tabular-nums text-[var(--primary)] font-semibold">65%</span>
+      </div>
+      <input id="sliderExplode" type="range" min="0" max="100" value="65" class="w-full cursor-pointer" />
+      <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+        <button id="btnAutoExplode" type="button" class="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">▶ 自動拆解循環</button>
+        <button id="btnToggleRays" type="button" class="px-2 py-1 rounded-lg border border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--foreground)] font-medium transition">✦ 光路追蹤：開</button>
+      </div>
+    </div>
+
+    <div class="border-t border-[var(--border)]"></div>
+
+    <!-- Optical & Mechanical Controls -->
+    <div class="space-y-2">
+      <div class="font-semibold text-[var(--foreground)]">機構與光學運轉控制</div>
+      <div class="space-y-1">
+        <div class="flex justify-between text-[var(--muted-foreground)]">
+          <span>VCM 對焦距離 / 測試卡滑軌</span>
+          <span id="focusVal" class="font-mono tabular-nums text-[var(--foreground)]">1.20 m</span>
+        </div>
+        <input id="sliderFocus" type="range" min="20" max="250" value="120" class="w-full cursor-pointer" />
+      </div>
+      <div class="space-y-1">
+        <div class="flex justify-between text-[var(--muted-foreground)]">
+          <span>光圈葉片 (Aperture)</span>
+          <span id="apertureVal" class="font-mono tabular-nums text-[var(--foreground)]">f/2.0</span>
+        </div>
+        <input id="sliderAperture" type="range" min="18" max="80" value="20" class="w-full cursor-pointer" />
+      </div>
+      <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+        <button id="btnPrivacy" type="button" class="px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">🛡 隱私遮蓋：開</button>
+        <button id="btnIR" type="button" class="px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">👁 紅外夜視：關</button>
+        <button id="btnRobot" type="button" class="px-2 py-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)]/15 font-medium transition">🦾 機械臂掃描</button>
+        <button id="btnClipTilt" type="button" class="px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">📐 轉軸俯仰測試</button>
+      </div>
+    </div>
+
+    <div class="border-t border-[var(--border)]"></div>
+
+    <!-- Camera Views -->
+    <div class="space-y-1.5">
+      <div class="font-semibold text-[var(--foreground)]">鏡頭視角切換</div>
+      <div class="grid grid-cols-3 gap-1">
+        <button data-cam="panorama" class="cam-btn px-2 py-1 rounded-lg border border-[var(--primary)] bg-[var(--primary)]/15 font-medium transition">全景</button>
+        <button data-cam="optics" class="cam-btn px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] transition">光學鏡頭</button>
+        <button data-cam="pcb" class="cam-btn px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] transition">CMOS/PCB</button>
+        <button data-cam="console" class="cam-btn px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] transition">儀表工作站</button>
+        <button data-cam="crew" class="cam-btn px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] transition">工程師團隊</button>
+        <button data-cam="top" class="cam-btn px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] transition">俯視配置</button>
+      </div>
+    </div>
+
+    <div class="text-[var(--muted-foreground)] leading-relaxed pt-0.5 hidden sm:block">
+      操作：左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放 · 點擊 3D 零組件、儀表或人物互動。
+    </div>
+  </aside>
+
+  <!-- Right Live Telemetry Dashboard & Component Inspector -->
+  <aside id="rightDock" class="fixed right-2.5 top-14 bottom-2.5 z-20 hidden sm:flex flex-col w-72 rounded-2xl border border-[var(--border)] bg-[var(--card)]/88 glass-panel shadow-xl p-3 space-y-2.5 text-xs overflow-y-auto thin-scroll">
+    <!-- Live Viewfinder Preview -->
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold">即時 Webcam 影像監控</span>
+        <span id="hudModeBadge" class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-mono text-xs">4K 60fps</span>
+      </div>
+      <div class="rounded-xl overflow-hidden border border-[var(--border)] bg-black relative">
+        <canvas id="hudViewfinder" width="256" height="144" class="w-full h-auto block"></canvas>
+      </div>
+    </div>
+
+    <!-- Real-time Metrics Grid -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <div class="p-2 rounded-xl border border-[var(--border)] bg-[var(--background)]/60">
+        <div class="text-[var(--muted-foreground)]">CMOS 溫度</div>
+        <div id="metricTemp" class="font-mono font-semibold text-sm tabular-nums mt-0.5">41.2 °C</div>
+      </div>
+      <div class="p-2 rounded-xl border border-[var(--border)] bg-[var(--background)]/60">
+        <div class="text-[var(--muted-foreground)]">USB 3.2 頻寬</div>
+        <div id="metricBw" class="font-mono font-semibold text-sm tabular-nums mt-0.5">3.84 Gbps</div>
+      </div>
+      <div class="p-2 rounded-xl border border-[var(--border)] bg-[var(--background)]/60">
+        <div class="text-[var(--muted-foreground)]">VCM 音圈電流</div>
+        <div id="metricVcm" class="font-mono font-semibold text-sm tabular-nums mt-0.5">64 mA</div>
+      </div>
+      <div class="p-2 rounded-xl border border-[var(--border)] bg-[var(--background)]/60">
+        <div class="text-[var(--muted-foreground)]">雙麥克風收音</div>
+        <div class="flex items-center gap-1 mt-1">
+          <div class="flex-1 h-2 rounded-full bg-[var(--border)] overflow-hidden">
+            <div id="micBar" class="h-full bg-emerald-500 transition-all duration-100" style="width: 38%"></div>
+          </div>
+          <span id="metricMic" class="font-mono tabular-nums">-24 dB</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Selected Object / Character Inspector -->
+    <div class="border-t border-[var(--border)] pt-2 space-y-1.5 flex-1">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold">3D 物件 / 人物檢視器</span>
+        <span id="inspCategory" class="px-1.5 py-0.5 rounded bg-[var(--border)]/60 text-[var(--muted-foreground)]">點擊場景物件</span>
+      </div>
+      <div id="inspName" class="text-sm font-bold text-[var(--foreground)]">ProCam 4K 立體拆解總成</div>
+      <p id="inspDesc" class="text-[var(--muted-foreground)] leading-relaxed">
+        點擊 3D 場景中的任一層 Webcam 零件（鏡頭、CMOS、主機板、散熱片、隱私蓋）、工程師人物或機械手臂，即可檢視結構規格並觸發互動運轉。
+      </p>
+      <div id="inspSpecs" class="grid grid-cols-2 gap-1 pt-1"></div>
+      <button id="btnInspAction" type="button" class="hidden w-full mt-2 py-1.5 px-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold hover:opacity-90 transition">
+        執行互動動作
+      </button>
+    </div>
+
+    <!-- Quick Crew Interaction Shortcuts -->
+    <div class="border-t border-[var(--border)] pt-2 space-y-1.5">
+      <div class="font-semibold text-[var(--muted-foreground)]">快速與實驗室人物互動</div>
+      <div class="grid grid-cols-3 gap-1">
+        <button data-interact="char_lin" class="crew-btn px-1.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">👩‍🔬 林博士</button>
+        <button data-interact="char_chen" class="crew-btn px-1.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">🧑‍🔧 陳技師</button>
+        <button data-interact="char_su" class="crew-btn px-1.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 hover:border-[var(--primary)] font-medium transition">👩‍💻 蘇主管</button>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+  (function () {
+    'use strict';
+
+    // =========================================================================
+    // 1. PROCEDURAL WEB AUDIO ENGINE (Tone.js-equivalent synthesizer)
+    // =========================================================================
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.enabled = false;
+        this.ambGain = null;
+      }
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC();
+          // Subtle lab room-tone hum
+          const osc = this.ctx.createOscillator();
+          const filter = this.ctx.createBiquadFilter();
+          this.ambGain = this.ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.value = 58;
+          filter.type = 'lowpass';
+          filter.frequency.value = 140;
+          this.ambGain.gain.value = 0;
+          osc.connect(filter);
+          filter.connect(this.ambGain);
+          this.ambGain.connect(this.ctx.destination);
+          osc.start();
+        }
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+      }
+      toggle() {
+        this.enabled = !this.enabled;
+        if (this.enabled) {
+          this.init();
+          if (this.ambGain) {
+            this.ambGain.gain.setTargetAtTime(0.018, this.ctx.currentTime, 0.2);
+          }
+          this.playChime(523.25, 659.25);
+        } else if (this.ambGain && this.ctx) {
+          this.ambGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+        }
+        return this.enabled;
+      }
+      playClick(freq = 880, dur = 0.05) {
+        if (!this.enabled || !this.ctx) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.45, t + dur);
+        g.gain.setValueAtTime(0.11, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.connect(g); g.connect(this.ctx.destination);
+        osc.start(t); osc.stop(t + dur + 0.01);
+      }
+      playShutter() {
+        if (!this.enabled || !this.ctx) return;
+        const t = this.ctx.currentTime;
+        // Short filtered noise burst + mechanical snap
+        const bufSize = Math.floor(this.ctx.sampleRate * 0.06);
+        const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.25));
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 1.4;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.18, t);
+        src.connect(bp); bp.connect(g); g.connect(this.ctx.destination);
+        src.start(t);
+        this.playClick(420, 0.045);
+      }
+      playServo(pitch = 260, dur = 0.24) {
+        if (!this.enabled || !this.ctx) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(pitch, t);
+        osc.frequency.linearRampToValueAtTime(pitch * 1.35, t + dur * 0.5);
+        osc.frequency.linearRampToValueAtTime(pitch * 0.92, t + dur);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.06, t + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.connect(g); g.connect(this.ctx.destination);
+        osc.start(t); osc.stop(t + dur + 0.02);
+      }
+      playChime(f1 = 587.33, f2 = 880) {
+        if (!this.enabled || !this.ctx) return;
+        const t = this.ctx.currentTime;
+        [f1, f2].forEach((freq, i) => {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t + i * 0.075);
+          g.gain.setValueAtTime(0.001, t + i * 0.075);
+          g.gain.linearRampToValueAtTime(0.09, t + i * 0.075 + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.075 + 0.25);
+          osc.connect(g); g.connect(this.ctx.destination);
+          osc.start(t + i * 0.075); osc.stop(t + i * 0.075 + 0.27);
+        });
+      }
+    }
+    const sound = new SoundEngine();
+
+    // =========================================================================
+    // 2. MATH LIBRARY (Column-Major Mat4 & Vec3)
+    // =========================================================================
+    const M4 = {
+      create: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+      identity(out) {
+        out.fill(0); out[0] = out[5] = out[10] = out[15] = 1; return out;
+      },
+      multiply(out, a, b) {
+        const a00=a[0],a01=a[1],a02=a[2],a03=a[3], a10=a[4],a11=a[5],a12=a[6],a13=a[7],
+              a20=a[8],a21=a[9],a22=a[10],a23=a[11], a30=a[12],a31=a[13],a32=a[14],a33=a[15];
+        for (let i = 0; i < 4; i++) {
+          const b0=b[i*4], b1=b[i*4+1], b2=b[i*4+2], b3=b[i*4+3];
+          out[i*4]   = b0*a00 + b1*a10 + b2*a20 + b3*a30;
+          out[i*4+1] = b0*a01 + b1*a11 + b2*a21 + b3*a31;
+          out[i*4+2] = b0*a02 + b1*a12 + b2*a22 + b3*a32;
+          out[i*4+3] = b0*a03 + b1*a13 + b2*a23 + b3*a33;
+        }
+        return out;
+      },
+      perspective(out, fovy, aspect, near, far) {
+        const f = 1.0 / Math.tan(fovy * 0.5);
+        const nf = 1 / (near - far);
+        out.fill(0);
+        out[0] = f / aspect;
+        out[5] = f;
+        out[10] = (far + near) * nf;
+        out[11] = -1;
+        out[14] = (2 * far * near) * nf;
+        return out;
+      },
+      lookAt(out, eye, center, up) {
+        let zx = eye[0]-center[0], zy = eye[1]-center[1], zz = eye[2]-center[2];
+        let len = Math.hypot(zx, zy, zz) || 1;
+        zx /= len; zy /= len; zz /= len;
+        let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+        len = Math.hypot(xx, xy, xz) || 1;
+        xx /= len; xy /= len; xz /= len;
+        const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+        out[0]=xx; out[1]=yx; out[2]=zx; out[3]=0;
+        out[4]=xy; out[5]=yy; out[6]=zy; out[7]=0;
+        out[8]=xz; out[9]=yz; out[10]=zz; out[11]=0;
+        out[12]=-(xx*eye[0]+xy*eye[1]+xz*eye[2]);
+        out[13]=-(yx*eye[0]+yy*eye[1]+yz*eye[2]);
+        out[14]=-(zx*eye[0]+zy*eye[1]+zz*eye[2]);
+        out[15]=1;
+        return out;
+      },
+      fromTRS(out, p, r, s) {
+        const cx = Math.cos(r[0]), sx = Math.sin(r[0]);
+        const cy = Math.cos(r[1]), sy = Math.sin(r[1]);
+        const cz = Math.cos(r[2]), sz = Math.sin(r[2]);
+        // Rotation order Y * X * Z
+        const m00 = cy*cz + sy*sx*sz, m01 = cx*sz, m02 = -sy*cz + cy*sx*sz;
+        const m10 = -cy*sz + sy*sx*cz, m11 = cx*cz, m12 = sy*sz + cy*sx*cz;
+        const m20 = sy*cx, m21 = -sx, m22 = cy*cx;
+        out[0]=m00*s[0]; out[1]=m01*s[0]; out[2]=m02*s[0]; out[3]=0;
+        out[4]=m10*s[1]; out[5]=m11*s[1]; out[6]=m12*s[1]; out[7]=0;
+        out[8]=m20*s[2]; out[9]=m21*s[2]; out[10]=m22*s[2]; out[11]=0;
+        out[12]=p[0]; out[13]=p[1]; out[14]=p[2]; out[15]=1;
+        return out;
+      },
+      invert(out, a) {
+        const a00=a[0],a01=a[1],a02=a[2],a03=a[3], a10=a[4],a11=a[5],a12=a[6],a13=a[7],
+              a20=a[8],a21=a[9],a22=a[10],a23=a[11], a30=a[12],a31=a[13],a32=a[14],a33=a[15];
+        const b00=a00*a11-a01*a10, b01=a00*a12-a02*a10, b02=a00*a13-a03*a10,
+              b03=a01*a12-a02*a11, b04=a01*a13-a03*a11, b05=a02*a13-a03*a12,
+              b06=a20*a31-a21*a30, b07=a20*a32-a22*a30, b08=a20*a33-a23*a30,
+              b09=a21*a32-a22*a31, b10=a21*a33-a23*a31, b11=a22*a33-a23*a32;
+        let det = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
+        if (!det) return null;
+        det = 1.0 / det;
+        out[0]=(a11*b11-a12*b10+a13*b09)*det; out[1]=(a02*b10-a01*b11-a03*b09)*det;
+        out[2]=(a31*b05-a32*b04+a33*b03)*det; out[3]=(a22*b04-a21*b05-a23*b03)*det;
+        out[4]=(a12*b08-a10*b11-a13*b07)*det; out[5]=(a00*b11-a02*b08+a03*b07)*det;
+        out[6]=(a32*b02-a30*b05-a33*b01)*det; out[7]=(a20*b05-a22*b02+a23*b01)*det;
+        out[8]=(a10*b10-a11*b08+a13*b06)*det; out[9]=(a01*b08-a00*b10-a03*b06)*det;
+        out[10]=(a30*b04-a31*b02+a33*b00)*det; out[11]=(a21*b02-a20*b04-a23*b00)*det;
+        out[12]=(a11*b07-a10*b09-a12*b06)*det; out[13]=(a00*b09-a01*b07+a02*b06)*det;
+        out[14]=(a31*b01-a30*b03-a32*b00)*det; out[15]=(a20*b03-a21*b01+a22*b00)*det;
+        return out;
+      },
+      normalMat3(out, a) {
+        const a00=a[0],a01=a[1],a02=a[2], a10=a[4],a11=a[5],a12=a[6], a20=a[8],a21=a[9],a22=a[10];
+        const b01 = a22*a11 - a12*a21, b11 = -a22*a10 + a12*a20, b21 = a21*a10 - a11*a20;
+        let det = a00*b01 + a01*b11 + a02*b21;
+        if (!det) { out.set([1,0,0,0,1,0,0,0,1]); return out; }
+        det = 1.0 / det;
+        out[0]=b01*det; out[1]=(-a22*a01+a02*a21)*det; out[2]=(a12*a01-a02*a11)*det;
+        out[3]=b11*det; out[4]=(a22*a00-a02*a20)*det;  out[5]=(-a12*a00+a02*a10)*det;
+        out[6]=b21*det; out[7]=(-a21*a00+a01*a20)*det; out[8]=(a11*a00-a01*a10)*det;
+        return out;
+      },
+      transformPoint(m, v) {
+        const x=v[0], y=v[1], z=v[2];
+        const w = m[3]*x + m[7]*y + m[11]*z + m[15] || 1;
+        return [
+          (m[0]*x + m[4]*y + m[8]*z + m[12]) / w,
+          (m[1]*x + m[5]*y + m[9]*z + m[13]) / w,
+          (m[2]*x + m[6]*y + m[10]*z + m[14]) / w,
+          w
+        ];
+      }
+    };
+
+    // =========================================================================
+    // 3. WEBGL SETUP & SHADERS
+    // =========================================================================
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) {
+      document.body.innerHTML = '<div class="p-8 text-center">您的瀏覽器不支援 WebGL，無法顯示 3D 立體模型。</div>';
+      return;
+    }
+
+    const VS = `
+      attribute vec3 aPos;
+      attribute vec3 aNorm;
+      attribute vec2 aUv;
+      uniform mat4 uModel;
+      uniform mat4 uViewProj;
+      uniform mat3 uNormalMat;
+      varying vec3 vWorldPos;
+      varying vec3 vNorm;
+      varying vec2 vUv;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        vNorm = normalize(uNormalMat * aNorm);
+        vUv = aUv;
+        gl_Position = uViewProj * wp;
+      }
+    `;
+
+    const FS = `
+      precision mediump float;
+      varying vec3 vWorldPos;
+      varying vec3 vNorm;
+      varying vec2 vUv;
+
+      uniform vec3 uCamPos;
+      uniform vec3 uColor;
+      uniform vec3 uEmissive;
+      uniform float uAlpha;
+      uniform float uSpecular;
+      uniform float uShininess;
+      uniform float uUnlit;
+      uniform float uHighlight;
+      uniform float uUseTex;
+      uniform sampler2D uTex;
+
+      uniform vec3 uFogColor;
+      uniform vec3 uAmbSky;
+      uniform vec3 uAmbGround;
+
+      uniform vec3 uPointPos[4];
+      uniform vec3 uPointCol[4];
+
+      void main() {
+        vec4 texCol = uUseTex > 0.5 ? texture2D(uTex, vUv) : vec4(1.0);
+        vec3 base = uColor * texCol.rgb;
+        float alpha = uAlpha * texCol.a;
+
+        if (uUnlit > 0.5) {
+          vec3 col = base + uEmissive + vec3(0.18, 0.35, 0.55) * uHighlight;
+          gl_FragColor = vec4(col, alpha);
+          return;
+        }
+
+        vec3 N = normalize(vNorm);
+        if (!gl_FrontFacing) N = -N;
+        vec3 V = normalize(uCamPos - vWorldPos);
+
+        // Hemisphere ambient
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 lit = mix(uAmbGround, uAmbSky, hemi) * base;
+
+        // Key Directional Light (studio softbox top-right-front)
+        vec3 L1 = normalize(vec3(0.55, 0.85, 0.65));
+        float d1 = max(dot(N, L1), 0.0);
+        vec3 H1 = normalize(L1 + V);
+        float s1 = pow(max(dot(N, H1), 0.0), uShininess) * uSpecular;
+        lit += base * d1 * vec3(0.95, 0.96, 1.0) * 0.72 + vec3(1.0, 0.98, 0.95) * s1 * 0.65;
+
+        // Rim / Fill Directional Light (cool optical lab accent)
+        vec3 L2 = normalize(vec3(-0.7, 0.45, -0.6));
+        float d2 = max(dot(N, L2), 0.0);
+        vec3 H2 = normalize(L2 + V);
+        float s2 = pow(max(dot(N, H2), 0.0), uShininess) * uSpecular;
+        lit += base * d2 * vec3(0.45, 0.72, 1.0) * 0.38 + vec3(0.55, 0.82, 1.0) * s2 * 0.35;
+
+        // 4 Dynamic Point Lights
+        for (int i = 0; i < 4; i++) {
+          vec3 lp = uPointPos[i] - vWorldPos;
+          float dist = length(lp);
+          vec3 Lp = lp / max(dist, 0.001);
+          float att = 1.0 / (1.0 + 0.09 * dist + 0.032 * dist * dist);
+          float dp = max(dot(N, Lp), 0.0);
+          vec3 Hp = normalize(Lp + V);
+          float sp = pow(max(dot(N, Hp), 0.0), uShininess) * uSpecular;
+          lit += (base * dp + vec3(1.0) * sp * 0.5) * uPointCol[i] * att;
+        }
+
+        // Subtle Fresnel rim for glass & anodized aluminum
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+        lit += vec3(0.32, 0.62, 0.95) * fres * (uSpecular * 0.28 + (1.0 - alpha) * 0.45);
+
+        // Emissive + selection highlight
+        lit += uEmissive + vec3(0.16, 0.48, 0.85) * uHighlight * (0.45 + 0.55 * fres);
+
+        // Soft distance fog
+        float camDist = length(uCamPos - vWorldPos);
+        float fogFactor = clamp((camDist - 15.0) / 26.0, 0.0, 1.0);
+        lit = mix(lit, uFogColor, fogFactor * 0.72);
+
+        gl_FragColor = vec4(lit, alpha);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        console.error(gl.getShaderInfoLog(s));
+      }
+      return s;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const loc = {
+      aPos: gl.getAttribLocation(prog, 'aPos'),
+      aNorm: gl.getAttribLocation(prog, 'aNorm'),
+      aUv: gl.getAttribLocation(prog, 'aUv'),
+      uModel: gl.getUniformLocation(prog, 'uModel'),
+      uViewProj: gl.getUniformLocation(prog, 'uViewProj'),
+      uNormalMat: gl.getUniformLocation(prog, 'uNormalMat'),
+      uCamPos: gl.getUniformLocation(prog, 'uCamPos'),
+      uColor: gl.getUniformLocation(prog, 'uColor'),
+      uEmissive: gl.getUniformLocation(prog, 'uEmissive'),
+      uAlpha: gl.getUniformLocation(prog, 'uAlpha'),
+      uSpecular: gl.getUniformLocation(prog, 'uSpecular'),
+      uShininess: gl.getUniformLocation(prog, 'uShininess'),
+      uUnlit: gl.getUniformLocation(prog, 'uUnlit'),
+      uHighlight: gl.getUniformLocation(prog, 'uHighlight'),
+      uUseTex: gl.getUniformLocation(prog, 'uUseTex'),
+      uTex: gl.getUniformLocation(prog, 'uTex'),
+      uFogColor: gl.getUniformLocation(prog, 'uFogColor'),
+      uAmbSky: gl.getUniformLocation(prog, 'uAmbSky'),
+      uAmbGround: gl.getUniformLocation(prog, 'uAmbGround'),
+      uPointPos: gl.getUniformLocation(prog, 'uPointPos'),
+      uPointCol: gl.getUniformLocation(prog, 'uPointCol')
+    };
+
+    // =========================================================================
+    // 4. 3D GEOMETRY PRIMITIVES
+    // =========================================================================
+    function createGeo(positions, normals, uvs, indices) {
+      const posBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+
+      const normBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+
+      const uvBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+
+      const idxBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+
+      return { posBuf, normBuf, uvBuf, idxBuf, count: indices.length };
+    }
+
+    function geoBox(w=1, h=1, d=1) {
+      const x=w/2, y=h/2, z=d/2;
+      const faces = [
+        { n:[0,0,1],  v:[[-x,-y,z],[x,-y,z],[x,y,z],[-x,y,z]] },
+        { n:[0,0,-1], v:[[x,-y,-z],[-x,-y,-z],[-x,y,-z],[x,y,-z]] },
+        { n:[0,1,0],  v:[[-x,y,z],[x,y,z],[x,y,-z],[-x,y,-z]] },
+        { n:[0,-1,0], v:[[-x,-y,-z],[x,-y,-z],[x,-y,z],[-x,-y,z]] },
+        { n:[1,0,0],  v:[[x,-y,z],[x,-y,-z],[x,y,-z],[x,y,z]] },
+        { n:[-1,0,0], v:[[-x,-y,-z],[-x,-y,z],[-x,y,z],[-x,y,-z]] }
+      ];
+      const pos=[], norm=[], uv=[], idx=[];
+      faces.forEach((f, fi) => {
+        const base = fi * 4;
+        const uvs = [[0,1],[1,1],[1,0],[0,0]];
+        f.v.forEach((p, i) => {
+          pos.push(p[0],p[1],p[2]);
+          norm.push(f.n[0],f.n[1],f.n[2]);
+          uv.push(uvs[i][0], uvs[i][1]);
+        });
+        idx.push(base, base+1, base+2, base, base+2, base+3);
+      });
+      return createGeo(pos, norm, uv, idx);
+    }
+
+    function geoCylinder(rTop=0.5, rBot=0.5, h=1, segs=24, openEnded=false) {
+      const pos=[], norm=[], uv=[], idx=[];
+      const half = h / 2;
+      const slope = (rBot - rTop) / h;
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const a = u * Math.PI * 2;
+        const c = Math.cos(a), s = Math.sin(a);
+        const ny = slope, nl = Math.hypot(1, ny);
+        pos.push(c*rTop, half, s*rTop, c*rBot, -half, s*rBot);
+        norm.push(c/nl, ny/nl, s/nl, c/nl, ny/nl, s/nl);
+        uv.push(u, 0, u, 1);
+      }
+      for (let i = 0; i < segs; i++) {
+        const k = i * 2;
+        idx.push(k, k+1, k+3, k, k+3, k+2);
+      }
+      if (!openEnded) {
+        // Top cap
+        const tc = pos.length / 3;
+        pos.push(0, half, 0); norm.push(0, 1, 0); uv.push(0.5, 0.5);
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          pos.push(Math.cos(a)*rTop, half, Math.sin(a)*rTop);
+          norm.push(0, 1, 0); uv.push(0.5+Math.cos(a)*0.5, 0.5+Math.sin(a)*0.5);
+        }
+        for (let i = 0; i < segs; i++) idx.push(tc, tc+1+i+1, tc+1+i);
+        // Bottom cap
+        const bc = pos.length / 3;
+        pos.push(0, -half, 0); norm.push(0, -1, 0); uv.push(0.5, 0.5);
+        for (let i = 0; i <= segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          pos.push(Math.cos(a)*rBot, -half, Math.sin(a)*rBot);
+          norm.push(0, -1, 0); uv.push(0.5+Math.cos(a)*0.5, 0.5+Math.sin(a)*0.5);
+        }
+        for (let i = 0; i < segs; i++) idx.push(bc, bc+1+i, bc+1+i+1);
+      }
+      return createGeo(pos, norm, uv, idx);
+    }
+
+    function geoSphere(r=0.5, wSegs=20, hSegs=14) {
+      const pos=[], norm=[], uv=[], idx=[];
+      for (let y = 0; y <= hSegs; y++) {
+        const v = y / hSegs;
+        const phi = v * Math.PI;
+        for (let x = 0; x <= wSegs; x++) {
+          const u = x / wSegs;
+          const theta = u * Math.PI * 2;
+          const nx = -Math.cos(theta) * Math.sin(phi);
+          const ny = Math.cos(phi);
+          const nz = Math.sin(theta) * Math.sin(phi);
+          pos.push(nx*r, ny*r, nz*r);
+          norm.push(nx, ny, nz);
+          uv.push(u, v);
+        }
+      }
+      for (let y = 0; y < hSegs; y++) {
+        for (let x = 0; x < wSegs; x++) {
+          const a = y*(wSegs+1)+x, b = a+wSegs+1;
+          idx.push(a, b, a+1, b, b+1, a+1);
+        }
+      }
+      return createGeo(pos, norm, uv, idx);
+    }
+
+    function geoTorus(R=0.5, r=0.1, rSegs=14, tSegs=28) {
+      const pos=[], norm=[], uv=[], idx=[];
+      for (let j = 0; j <= rSegs; j++) {
+        const v = j / rSegs * Math.PI * 2;
+        const cv = Math.cos(v), sv = Math.sin(v);
+        for (let i = 0; i <= tSegs; i++) {
+          const u = i / tSegs * Math.PI * 2;
+          const cu = Math.cos(u), su = Math.sin(u);
+          const px = (R + r*cv)*cu, py = (R + r*cv)*su, pz = r*sv;
+          pos.push(px, py, pz);
+          norm.push(cv*cu, cv*su, sv);
+          uv.push(i/tSegs, j/rSegs);
+        }
+      }
+      for (let j = 0; j < rSegs; j++) {
+        for (let i = 0; i < tSegs; i++) {
+          const a = j*(tSegs+1)+i, b = a+tSegs+1;
+          idx.push(a, b, a+1, b, b+1, a+1);
+        }
+      }
+      return createGeo(pos, norm, uv, idx);
+    }
+
+    function geoPlane(w=1, h=1) {
+      const x=w/2, y=h/2;
+      return createGeo(
+        [-x,-y,0, x,-y,0, x,y,0, -x,y,0],
+        [0,0,1, 0,0,1, 0,0,1, 0,0,1],
+        [0,1, 1,1, 1,0, 0,0],
+        [0,1,2, 0,2,3]
+      );
+    }
+
+    // Shared unit geometries (instanced via node scale)
+    const GEO = {
+      box: geoBox(1, 1, 1),
+      cyl: geoCylinder(0.5, 0.5, 1, 28, false),
+      cylOpen: geoCylinder(0.5, 0.5, 1, 28, true),
+      cone: geoCylinder(0.01, 0.5, 1, 24, false),
+      sphere: geoSphere(0.5, 22, 16),
+      torus: geoTorus(0.5, 0.08, 12, 32),
+      torusThin: geoTorus(0.5, 0.035, 10, 32),
+      plane: geoPlane(1, 1)
+    };
+
+    // =========================================================================
+    // 5. SCENE GRAPH & PICKING SYSTEM
+    // =========================================================================
+    class Node3D {
+      constructor(opts = {}) {
+        this.name = opts.name || '';
+        this.pos = opts.pos ? [...opts.pos] : [0, 0, 0];
+        this.rot = opts.rot ? [...opts.rot] : [0, 0, 0];
+        this.scale = opts.scale ? [...opts.scale] : [1, 1, 1];
+        this.geo = opts.geo || null;
+        this.color = opts.color || [0.8, 0.8, 0.8];
+        this.emissive = opts.emissive || [0, 0, 0];
+        this.alpha = opts.alpha !== undefined ? opts.alpha : 1.0;
+        this.specular = opts.specular !== undefined ? opts.specular : 0.45;
+        this.shininess = opts.shininess !== undefined ? opts.shininess : 36.0;
+        this.unlit = !!opts.unlit;
+        this.tex = opts.tex || null;
+        this.visible = opts.visible !== undefined ? opts.visible : true;
+        this.pickId = opts.pickId || null;
+        this.children = [];
+        this.localMat = M4.create();
+        this.worldMat = M4.create();
+        this.normalMat = new Float32Array(9);
+      }
+      add(child) {
+        this.children.push(child);
+        return child;
+      }
+      updateWorld(parentMat) {
+        M4.fromTRS(this.localMat, this.pos, this.rot, this.scale);
+        if (parentMat) M4.multiply(this.worldMat, parentMat, this.localMat);
+        else this.worldMat.set(this.localMat);
+        if (this.geo) M4.normalMat3(this.normalMat, this.worldMat);
+        for (let i = 0; i < this.children.length; i++) {
+          this.children[i].updateWorld(this.worldMat);
+        }
+      }
+    }
+
+    function addMesh(parent, geo, opts = {}) {
+      const n = new Node3D({ geo, ...opts });
+      parent.add(n);
+      return n;
+    }
+
+    // =========================================================================
+    // 6. DYNAMIC CANVAS TEXTURES FOR 3D DISPLAYS, TEST CHART & FLOOR
+    // =========================================================================
+    function createDynTex(w, h) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return {
+        canvas: c, ctx, tex,
+        upload() {
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+        }
+      };
+    }
+
+    const dynFloor = createDynTex(512, 512);
+    const dynChart = createDynTex(512, 384);
+    const dynViewfinder = createDynTex(512, 288);
+    const dynScope = createDynTex(384, 256);
+    const dynThermal = createDynTex(384, 256);
+
+    function drawFloorTexture(isLight) {
+      const { ctx, canvas: c } = dynFloor;
+      ctx.fillStyle = isLight ? '#d8e0ea' : '#141a24';
+      ctx.fillRect(0, 0, c.width, c.height);
+      // ESD cleanroom tiles
+      ctx.strokeStyle = isLight ? 'rgba(30,50,80,0.14)' : 'rgba(90,155,235,0.13)';
+      ctx.lineWidth = 2;
+      const step = 64;
+      for (let i = 0; i <= c.width; i += step) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, c.height); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(c.width, i); ctx.stroke();
+      }
+      // Center optical zone circle & crosshair
+      ctx.strokeStyle = isLight ? 'rgba(14,116,144,0.35)' : 'rgba(56,189,248,0.35)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(256, 256, 128, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath(); ctx.arc(256, 256, 178, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      dynFloor.upload();
+    }
+
+    function drawTestChartTexture() {
+      const { ctx, canvas: c } = dynChart;
+      ctx.fillStyle = '#f2f4f7';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(10, 10, c.width - 20, c.height - 20);
+      // Header
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText('ISO-12233 OPTICAL RESOLUTION & COLOR TARGET', 26, 38);
+      // Center Siemens Star
+      const cx = 256, cy = 165, r = 74;
+      for (let i = 0; i < 24; i++) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, (i * Math.PI) / 12, ((i + 0.5) * Math.PI) / 12);
+        ctx.closePath();
+        ctx.fillStyle = '#111827';
+        ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444'; ctx.fill();
+      // Left & Right resolution bars
+      [34, 412].forEach(bx => {
+        for (let k = 0; k < 10; k++) {
+          ctx.fillStyle = '#111827';
+          ctx.fillRect(bx, 70 + k * 14, 64, Math.max(2, 8 - k * 0.6));
+        }
+      });
+      // Macbeth 12-patch color checker at bottom
+      const swatches = [
+        '#735244','#c29682','#627a9d','#576c43','#8580b1','#67bdaa',
+        '#d67e2c','#505ba6','#c15a63','#5e3c6c','#9dbc40','#e0a32e'
+      ];
+      swatches.forEach((col, i) => {
+        const colX = 32 + (i % 6) * 76;
+        const rowY = 264 + Math.floor(i / 6) * 48;
+        ctx.fillStyle = col;
+        ctx.fillRect(colX, rowY, 64, 38);
+        ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 2;
+        ctx.strokeRect(colX, rowY, 64, 38);
+      });
+      dynChart.upload();
+    }
+
+    // =========================================================================
+    // 7. INTERACTIVE SIMULATION STATE
+    // =========================================================================
+    const state = {
+      explode: 0.65,
+      targetExplode: 0.65,
+      autoExplode: false,
+      showRays: true,
+      privacyClosed: false,
+      privacyAnim: 0,
+      irMode: false,
+      focusDist: 1.20, // meters (0.20 - 2.50)
+      aperture: 2.0,   // f/1.8 - f/8.0
+      robotActive: true,
+      clipTilt: false,
+      clipTiltAnim: 0,
+      qaFeedMode: 0,   // 0=4K HDR, 1=LowLight, 2=EdgeDetect
+      selectedId: null,
+      hoveredId: null,
+      time: 0,
+      charAnim: { char_lin: 0, char_chen: 0, char_su: 0 }
+    };
+
+    // =========================================================================
+    // 8. BUILD THE 3D SCENE (WEBCAM + LAB ARCHITECTURE + OBJECTS + CHARACTERS)
+    // =========================================================================
+    const root = new Node3D({ name: 'root' });
+    const pickRegistry = {}; // id -> { node, bounds:[hx,hy,hz], offset:[x,y,z], meta }
+
+    function registerPick(id, node, bounds, offset, meta) {
+      node.pickId = id;
+      pickRegistry[id] = { node, bounds, offset: offset || [0,0,0], meta };
+    }
+
+    // --- 8A. LAB ARCHITECTURE & CLEANROOM STUDIO ---
+    const envGroup = root.add(new Node3D({ name: 'environment' }));
+
+    // Floor
+    addMesh(envGroup, GEO.plane, {
+      pos: [0, 0, 0], rot: [-Math.PI/2, 0, 0], scale: [18, 18, 1],
+      color: [1, 1, 1], tex: dynFloor.tex, specular: 0.25, shininess: 24
+    });
+
+    // Back architectural wall & side glass partition
+    addMesh(envGroup, GEO.box, {
+      pos: [0, 2.8, -5.6], scale: [14, 5.6, 0.25],
+      color: [0.16, 0.19, 0.25], specular: 0.15
+    });
+    // Acoustic baffle slats on back wall
+    for (let i = -5; i <= 5; i++) {
+      if (Math.abs(i) <= 2) continue;
+      addMesh(envGroup, GEO.box, {
+        pos: [i * 1.05, 2.8, -5.42], scale: [0.18, 4.6, 0.12],
+        color: [0.24, 0.28, 0.36], specular: 0.2
+      });
+    }
+    // Left glass cleanroom partition wall
+    addMesh(envGroup, GEO.box, {
+      pos: [-6.4, 2.5, -0.8], scale: [0.1, 4.8, 9.2],
+      color: [0.45, 0.75, 0.95], alpha: 0.16, specular: 0.9, shininess: 96
+    });
+    // Structural steel columns
+    [[-6.4, -5.2], [-6.4, 3.6], [6.4, -5.2], [6.4, 3.6]].forEach(([cx, cz]) => {
+      addMesh(envGroup, GEO.box, {
+        pos: [cx, 2.8, cz], scale: [0.36, 5.6, 0.36],
+        color: [0.22, 0.26, 0.33], specular: 0.55, shininess: 48
+      });
+    });
+
+    // Overhead Lighting Gantry Truss + Studio Softboxes
+    addMesh(envGroup, GEO.box, { pos: [0, 5.3, -1.0], scale: [12.8, 0.18, 0.22], color: [0.28, 0.32, 0.4] });
+    addMesh(envGroup, GEO.box, { pos: [0, 5.3, 2.2], scale: [12.8, 0.18, 0.22], color: [0.28, 0.32, 0.4] });
+    [-2.4, 2.4].forEach(lx => {
+      const box = envGroup.add(new Node3D({ pos: [lx, 4.95, 0.6], rot: [0.22, 0, lx > 0 ? 0.18 : -0.18] }));
+      addMesh(box, GEO.box, { scale: [1.5, 0.14, 0.9], color: [0.14, 0.16, 0.2] });
+      addMesh(box, GEO.plane, {
+        pos: [0, -0.08, 0], rot: [Math.PI/2, 0, 0], scale: [1.38, 0.78, 1],
+        color: [1, 0.98, 0.94], emissive: [0.95, 0.96, 1.0], unlit: true
+      });
+    });
+
+    // Large Wall Main Telemetry Display (shows live simulated Webcam output)
+    const wallScreenGroup = envGroup.add(new Node3D({ pos: [0, 2.95, -5.35] }));
+    addMesh(wallScreenGroup, GEO.box, { scale: [4.6, 2.75, 0.12], color: [0.08, 0.1, 0.14], specular: 0.7 });
+    addMesh(wallScreenGroup, GEO.plane, {
+      pos: [0, 0, 0.07], scale: [4.38, 2.48, 1],
+      color: [1, 1, 1], tex: dynViewfinder.tex, unlit: true
+    });
+    registerPick('wall_monitor', wallScreenGroup, [2.3, 1.4, 0.2], [0,0,0], {
+      name: '主壁掛 4K 影像監控牆',
+      category: '顯示器 / 儀表板',
+      desc: '即時呈現 Webcam 經由光學鏡頭與 ISP 影像處理後的 4K 畫面，反映對焦清晰度、光圈亮度、隱私蓋與紅外線夜視狀態。',
+      specs: [['解析度', '3840×2160'], ['更新率', '60 Hz HDR'], ['色彩空間', 'Rec.709 10-bit'], ['延遲', '11.4 ms']],
+      actionLabel: '切換影像分析濾鏡',
+      onInteract: () => {
+        state.qaFeedMode = (state.qaFeedMode + 1) % 3;
+        sound.playChime(660, 880);
+        const modes = ['4K HDR 標準模式', '低光降噪分析模式', '邊緣銳利度對焦峰值'];
+        showToast('監控牆', `已切換顯示模式：${modes[state.qaFeedMode]}`);
+      }
+    });
+
+    // --- 8B. CENTRAL MAGNETIC LEVITATION INSPECTION PEDESTAL ---
+    const pedGroup = envGroup.add(new Node3D({ pos: [0, 0, 0] }));
+    addMesh(pedGroup, GEO.cyl, { pos: [0, 0.18, 0], scale: [2.8, 0.36, 2.8], color: [0.16, 0.19, 0.25], specular: 0.65 });
+    addMesh(pedGroup, GEO.cyl, { pos: [0, 0.42, 0], scale: [2.35, 0.14, 2.35], color: [0.22, 0.26, 0.34], specular: 0.75 });
+    const pedRing = addMesh(pedGroup, GEO.torusThin, {
+      pos: [0, 0.49, 0], rot: [Math.PI/2, 0, 0], scale: [2.42, 2.42, 2.42],
+      color: [0.1, 0.85, 1.0], emissive: [0.15, 0.72, 0.98], unlit: true
+    });
+    // Optical rail guide posts underneath the exploded webcam
+    addMesh(pedGroup, GEO.box, { pos: [0, 0.56, 0], scale: [0.14, 0.12, 4.4], color: [0.35, 0.4, 0.48], specular: 0.8 });
+
+    // --- 8C. THE 8-LAYER 3D EXPLODED WEBCAM ASSEMBLY ---
+    // Centered at Y = 2.05, facing +Z toward the ISO test chart
+    const webcamRoot = root.add(new Node3D({ name: 'webcamRoot', pos: [0, 2.05, 0] }));
+
+    // Helper for layer nodes along Z axis: front (+Z) to rear (-Z)
+    const wcLayers = {};
+
+    // LAYER 1: Magnetic Privacy Cover (磁吸隱私遮蓋)
+    const lPrivacy = webcamRoot.add(new Node3D({ name: 'layer_privacy' }));
+    const privacyCap = lPrivacy.add(new Node3D({ pos: [0, 0, 0] }));
+    addMesh(privacyCap, GEO.cyl, {
+      rot: [Math.PI/2, 0, 0], scale: [0.76, 0.06, 0.76],
+      color: [0.15, 0.17, 0.21], specular: 0.6, shininess: 48
+    });
+    addMesh(privacyCap, GEO.box, { pos: [0, 0.42, 0], scale: [0.24, 0.16, 0.08], color: [0.22, 0.26, 0.32] });
+    addMesh(privacyCap, GEO.torusThin, { scale: [0.72, 0.72, 0.72], color: [0.32, 0.72, 0.98], emissive: [0.08, 0.25, 0.4] });
+    wcLayers.privacy = { node: lPrivacy, baseZ: 0.46, explodeZ: 2.15 };
+    registerPick('wc_privacy', lPrivacy, [0.46, 0.52, 0.18], [0,0,0], {
+      name: '磁吸隱私遮蓋 (Privacy Cover)',
+      category: 'Webcam 層級 1/8',
+      desc: '可手動開闔的實體磁吸遮光蓋，關閉時能完全阻斷光線進入鏡頭並觸發硬體靜音狀態。',
+      specs: [['材質', '霧面陽極鋁'], ['固定方式', '釹鐵硼磁吸'], ['狀態', '可點擊開闔'], ['厚度', '2.8 mm']],
+      actionLabel: '開關隱私遮蓋',
+      onInteract: () => togglePrivacy()
+    });
+
+    // LAYER 2: Front Aluminum Bezel, Dual Mic Grille & Tally LEDs
+    const lBezel = webcamRoot.add(new Node3D({ name: 'layer_bezel' }));
+    addMesh(lBezel, GEO.box, { scale: [2.25, 0.92, 0.16], color: [0.18, 0.2, 0.25], specular: 0.72, shininess: 64 });
+    // Center lens bezel ring
+    addMesh(lBezel, GEO.torus, { pos: [0, 0, 0.08], scale: [0.74, 0.74, 0.74], color: [0.72, 0.76, 0.84], specular: 0.95, shininess: 96 });
+    // Dual Stereo Acoustic Mic Grilles (left & right)
+    [-0.78, 0.78].forEach(mx => {
+      addMesh(lBezel, GEO.box, { pos: [mx, 0, 0.085], scale: [0.42, 0.44, 0.03], color: [0.09, 0.11, 0.14] });
+      for (let gy = -0.14; gy <= 0.141; gy += 0.07) {
+        addMesh(lBezel, GEO.box, { pos: [mx, gy, 0.105], scale: [0.34, 0.022, 0.015], color: [0.45, 0.5, 0.58] });
+      }
+    });
+    // Recording Tally LED (red/green glow)
+    const tallyLed = addMesh(lBezel, GEO.sphere, {
+      pos: [0.48, 0.30, 0.09], scale: [0.09, 0.09, 0.09],
+      color: [1.0, 0.22, 0.25], emissive: [1.0, 0.18, 0.2], unlit: true
+    });
+    wcLayers.bezel = { node: lBezel, baseZ: 0.32, explodeZ: 1.48 };
+    registerPick('wc_bezel', lBezel, [1.18, 0.52, 0.18], [0,0,0], {
+      name: '前飾框與立體聲麥克風網罩',
+      category: 'Webcam 層級 2/8',
+      desc: 'CNC 切削鋁合金前蓋，整合左右波束成形麥克風聲學網罩與錄影提示燈 (Tally LED)。',
+      specs: [['外殼', '6061 鋁合金'], ['收音孔', '雙向降噪網罩'], ['提示燈', 'RGB Tally LED'], ['寬度', '102 mm']],
+      actionLabel: '測試錄影快門提示',
+      onInteract: () => {
+        sound.playShutter();
+        showToast('前飾框', '觸發 Tally 錄影提示燈與快門音效測試');
+      }
+    });
+
+    // LAYER 3: Multi-Element Optical Glass Lens + Aperture Iris + VCM Actuator
+    const lOptics = webcamRoot.add(new Node3D({ name: 'layer_optics' }));
+    // Outer lens barrel
+    addMesh(lOptics, GEO.cylOpen, {
+      rot: [Math.PI/2, 0, 0], scale: [0.76, 0.42, 0.76],
+      color: [0.14, 0.16, 0.2], specular: 0.85, shininess: 80
+    });
+    // VCM (Voice Coil Motor) copper winding ring
+    const vcmGroup = lOptics.add(new Node3D({ name: 'vcm' }));
+    addMesh(vcmGroup, GEO.torus, { pos: [0, 0, -0.08], scale: [0.80, 0.80, 0.65], color: [0.82, 0.46, 0.2], specular: 0.9, shininess: 88 });
+    // 3 Translucent Coated Optical Glass Elements (blue/cyan/magenta AR coating)
+    addMesh(vcmGroup, GEO.sphere, {
+      pos: [0, 0, 0.16], scale: [0.64, 0.64, 0.18],
+      color: [0.32, 0.72, 1.0], alpha: 0.48, specular: 1.0, shininess: 120
+    });
+    addMesh(vcmGroup, GEO.sphere, {
+      pos: [0, 0, 0.0], scale: [0.58, 0.58, 0.14],
+      color: [0.68, 0.42, 0.98], alpha: 0.42, specular: 1.0, shininess: 120
+    });
+    addMesh(vcmGroup, GEO.sphere, {
+      pos: [0, 0, -0.14], scale: [0.54, 0.54, 0.14],
+      color: [0.25, 0.92, 0.82], alpha: 0.45, specular: 1.0, shininess: 120
+    });
+    // Mechanical Aperture Iris Blades (6 animated blades)
+    const irisBlades = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const bladePivot = lOptics.add(new Node3D({ pos: [Math.cos(a)*0.24, Math.sin(a)*0.24, 0.08], rot: [0, 0, a] }));
+      addMesh(bladePivot, GEO.box, { pos: [-0.06, 0.07, 0], scale: [0.18, 0.10, 0.015], color: [0.1, 0.11, 0.14], specular: 0.7 });
+      irisBlades.push(bladePivot);
+    }
+    wcLayers.optics = { node: lOptics, baseZ: 0.18, explodeZ: 0.88 };
+    registerPick('wc_optics', lOptics, [0.48, 0.48, 0.34], [0,0,0], {
+      name: '6G 非球面光學玻璃鏡頭組與 VCM',
+      category: 'Webcam 層級 3/8',
+      desc: '由多片抗反射鍍膜玻璃鏡片、6 片機械光圈葉片與音圈對焦馬達 (VCM) 組成，可高速精準對焦。',
+      specs: [['焦距', '24mm 等效'], ['最大光圈', 'f/1.8 – f/8.0'], ['鏡片結構', '6 群 7 片玻璃'], ['對焦馬達', '閉迴路 VCM']],
+      actionLabel: '執行自動對焦掃描',
+      onInteract: () => triggerAutoFocusSweep()
+    });
+
+    // LAYER 4: IR-Cut Filter & Dual IR Night-Vision LED Array
+    const lIR = webcamRoot.add(new Node3D({ name: 'layer_ir' }));
+    addMesh(lIR, GEO.box, { scale: [1.35, 0.72, 0.06], color: [0.12, 0.14, 0.18], specular: 0.5 });
+    // Center IR-cut magenta dichroic glass filter
+    const irGlass = addMesh(lIR, GEO.box, {
+      pos: [0, 0, 0.03], scale: [0.46, 0.42, 0.025],
+      color: [0.95, 0.25, 0.62], alpha: 0.58, specular: 0.95, shininess: 110
+    });
+    // 4 IR Illuminator LEDs
+    const irLeds = [];
+    [[-0.46, 0.18], [-0.46, -0.18], [0.46, 0.18], [0.46, -0.18]].forEach(([ix, iy]) => {
+      const led = addMesh(lIR, GEO.sphere, {
+        pos: [ix, iy, 0.05], scale: [0.11, 0.11, 0.08],
+        color: [0.35, 0.08, 0.18], emissive: [0.05, 0, 0.02]
+      });
+      irLeds.push(led);
+    });
+    wcLayers.ir = { node: lIR, baseZ: 0.06, explodeZ: 0.34 };
+    registerPick('wc_ir', lIR, [0.72, 0.42, 0.14], [0,0,0], {
+      name: '紅外線濾光片 (IR-Cut) 與夜視補光',
+      category: 'Webcam 層級 4/8',
+      desc: '日間透過二向色濾片阻隔紅外線以確保色彩準確；切換至夜視模式時移開濾片並啟動 850nm IR LED 陣列。',
+      specs: [['波長', '850 nm IR'], ['切換機構', '微型電磁滑片'], ['補光燈珠', '4× 高功率 IR'], ['夜視距離', '最遠 5 m']],
+      actionLabel: '切換紅外線夜視模式',
+      onInteract: () => toggleIR()
+    });
+
+    // LAYER 5: CMOS Image Sensor Module (Sony STARVIS-class)
+    const lCmos = webcamRoot.add(new Node3D({ name: 'layer_cmos' }));
+    // Ceramic carrier substrate
+    addMesh(lCmos, GEO.box, { scale: [0.88, 0.68, 0.08], color: [0.16, 0.15, 0.14], specular: 0.5 });
+    // Gold contact frame
+    addMesh(lCmos, GEO.box, { pos: [0, 0, 0.042], scale: [0.76, 0.56, 0.02], color: [0.88, 0.72, 0.24], specular: 0.95, shininess: 96 });
+    // Iridescent Silicon CMOS Die
+    const cmosDie = addMesh(lCmos, GEO.box, {
+      pos: [0, 0, 0.058], scale: [0.56, 0.38, 0.02],
+      color: [0.12, 0.58, 0.76], emissive: [0.06, 0.24, 0.36], specular: 1.0, shininess: 128
+    });
+    // Ribbon flex cable tab
+    addMesh(lCmos, GEO.box, { pos: [0, -0.42, -0.02], scale: [0.36, 0.22, 0.015], color: [0.85, 0.48, 0.14], specular: 0.7 });
+    wcLayers.cmos = { node: lCmos, baseZ: -0.04, explodeZ: -0.22 };
+    registerPick('wc_cmos', lCmos, [0.52, 0.48, 0.16], [0,0,0], {
+      name: '1/1.2" 背照式 CMOS 感光元件',
+      category: 'Webcam 層級 5/8',
+      desc: '大尺寸堆疊式 CMOS 感測晶片，單像素達 2.9μm，支援雙原生 ISO 與 12-bit RAW 即時輸出。',
+      specs: [['有效像素', '8.3 MP (4K)'], ['像素尺寸', '2.9 μm BSI'], ['動態範圍', '13.2 stops'], ['介面', 'MIPI CSI-2 4-Lane']],
+      actionLabel: '讀取感測器即時溫度',
+      onInteract: () => {
+        sound.playChime(740, 987);
+        showToast('CMOS 感測器', `核心溫度 ${document.getElementById('metricTemp').textContent} · 雙原生 ISO 運作正常`);
+      }
+    });
+
+    // LAYER 6: Mainboard PCB + ISP Processor + Dual MEMS Mics
+    const lPcb = webcamRoot.add(new Node3D({ name: 'layer_pcb' }));
+    addMesh(lPcb, GEO.box, { scale: [2.08, 0.80, 0.07], color: [0.06, 0.32, 0.22], specular: 0.55, shininess: 64 });
+    // Central ISP SoC Chip (BGA)
+    addMesh(lPcb, GEO.box, { pos: [0, 0.02, 0.055], scale: [0.48, 0.48, 0.05], color: [0.1, 0.11, 0.13], specular: 0.7 });
+    addMesh(lPcb, GEO.box, { pos: [0, 0.02, 0.085], scale: [0.36, 0.36, 0.01], color: [0.76, 0.8, 0.86], specular: 0.9 });
+    // DDR RAM & USB 3.2 Controller ICs
+    addMesh(lPcb, GEO.box, { pos: [-0.58, 0.06, 0.05], scale: [0.28, 0.38, 0.04], color: [0.12, 0.13, 0.16] });
+    addMesh(lPcb, GEO.box, { pos: [0.58, 0.04, 0.05], scale: [0.24, 0.24, 0.04], color: [0.12, 0.13, 0.16] });
+    // Dual Gold MEMS Microphone modules
+    [-0.86, 0.86].forEach(mx => {
+      addMesh(lPcb, GEO.box, { pos: [mx, -0.02, 0.055], scale: [0.16, 0.22, 0.05], color: [0.86, 0.72, 0.28], specular: 0.95 });
+    });
+    // SMD Capacitors & Gold traces
+    for (let i = -3; i <= 3; i++) {
+      addMesh(lPcb, GEO.box, { pos: [i * 0.24, -0.28, 0.045], scale: [0.08, 0.05, 0.03], color: [0.78, 0.62, 0.32] });
+    }
+    wcLayers.pcb = { node: lPcb, baseZ: -0.14, explodeZ: -0.82 };
+    registerPick('wc_pcb', lPcb, [1.08, 0.45, 0.15], [0,0,0], {
+      name: 'ISP 影像主機板與 MEMS 麥克風陣列',
+      category: 'Webcam 層級 6/8',
+      desc: '8 層高密度沉金 PCB，搭載 4K AI ISP 影像處理器、LPDDR4 緩衝記憶體、USB 3.2 Gen1 橋接晶片與雙 MEMS 麥克風。',
+      specs: [['處理器', '4K AI-ISP NPU'], ['記憶體', '256 MB LPDDR4'], ['麥克風', '雙 MEMS 68dB SNR'], ['層數', '8-Layer ENIG']],
+      actionLabel: '發送 ISP 診斷脈衝',
+      onInteract: () => {
+        sound.playChime(523, 1046);
+        showToast('ISP 主機板', 'AI 降噪與自動白平衡管線吞吐率 3.84 Gbps，無掉幀');
+      }
+    });
+
+    // LAYER 7: Extruded Aluminum Heatsink & Thermal Pad
+    const lHeat = webcamRoot.add(new Node3D({ name: 'layer_heatsink' }));
+    addMesh(lHeat, GEO.box, { pos: [0, 0, 0.05], scale: [1.35, 0.56, 0.03], color: [0.22, 0.68, 0.92] }); // Blue silicone thermal pad
+    addMesh(lHeat, GEO.box, { pos: [0, 0, 0], scale: [1.82, 0.68, 0.06], color: [0.72, 0.76, 0.82], specular: 0.9, shininess: 90 });
+    // Cooling fins
+    for (let fx = -0.82; fx <= 0.83; fx += 0.165) {
+      addMesh(lHeat, GEO.box, { pos: [fx, 0, -0.09], scale: [0.045, 0.64, 0.16], color: [0.76, 0.8, 0.86], specular: 0.92, shininess: 96 });
+    }
+    wcLayers.heatsink = { node: lHeat, baseZ: -0.25, explodeZ: -1.42 };
+    registerPick('wc_heatsink', lHeat, [0.95, 0.42, 0.2], [0,0,0], {
+      name: '鋁擠散熱鰭片與導熱矽膠墊',
+      category: 'Webcam 層級 7/8',
+      desc: '將 CMOS 與 ISP 晶片產生的高熱透過 6W/mK 導熱墊傳導至 11 道鋁擠散熱鰭片，確保 4K60 長時間錄影不過熱。',
+      specs: [['導熱係數', '6.0 W/m·K'], ['鰭片數', '11 道陽極鋁'], ['散熱能力', '5.5 W 持續功耗'], ['溫差', 'ΔT < 14°C']],
+      actionLabel: '檢視散熱熱分佈',
+      onInteract: () => {
+        sound.playClick(640, 0.06);
+        showToast('散熱模組', '鰭片導熱均勻，CMOS 核心穩定維持於 41°C');
+      }
+    });
+
+    // LAYER 8: Rear Housing, USB-C Port & 360° Monitor Clip Hinge
+    const lRear = webcamRoot.add(new Node3D({ name: 'layer_rear' }));
+    addMesh(lRear, GEO.box, { scale: [2.22, 0.90, 0.24], color: [0.16, 0.18, 0.22], specular: 0.55 });
+    // USB-C port recess on back
+    addMesh(lRear, GEO.box, { pos: [0, -0.14, -0.13], scale: [0.24, 0.10, 0.04], color: [0.75, 0.78, 0.84], specular: 0.95 });
+    // 360° Ball-joint & Monitor Clamp Hinge below
+    const clipPivot = lRear.add(new Node3D({ pos: [0, -0.56, 0] }));
+    addMesh(clipPivot, GEO.sphere, { scale: [0.26, 0.26, 0.26], color: [0.55, 0.6, 0.68], specular: 0.9 });
+    addMesh(clipPivot, GEO.box, { pos: [0, -0.28, 0.05], scale: [0.84, 0.12, 0.68], color: [0.18, 0.21, 0.26] });
+    addMesh(clipPivot, GEO.box, { pos: [0, -0.52, -0.24], rot: [0.35, 0, 0], scale: [0.80, 0.44, 0.10], color: [0.14, 0.16, 0.2] });
+    wcLayers.rear = { node: lRear, baseZ: -0.38, explodeZ: -2.02 };
+    registerPick('wc_rear', lRear, [1.15, 0.75, 0.35], [0,-0.25,0], {
+      name: '後機殼、USB-C 介面與阻尼轉軸夾具',
+      category: 'Webcam 層級 8/8',
+      desc: '搭載 USB 3.2 Type-C 高速接口、1/4" 腳架螺孔與 360° 球型萬向阻尼螢幕夾具。',
+      specs: [['傳輸介面', 'USB-C 5 Gbps'], ['萬向轉軸', '360° 旋轉 / ±30° 俯仰'], ['腳架孔', '標準 1/4"-20'], ['重量', '168 g']],
+      actionLabel: '測試轉軸俯仰機構',
+      onInteract: () => toggleClipTilt()
+    });
+
+    // Optical Light Ray Cone & Data Pulse Packets
+    const opticalRays = webcamRoot.add(new Node3D({ name: 'opticalRays' }));
+    addMesh(opticalRays, GEO.cone, {
+      pos: [0, 0, 1.95], rot: [-Math.PI/2, 0, 0], scale: [1.15, 2.8, 1.15],
+      color: [0.22, 0.85, 1.0], alpha: 0.13, unlit: true
+    });
+    const dataPulses = [];
+    for (let i = 0; i < 6; i++) {
+      const p = addMesh(root, GEO.sphere, {
+        scale: [0.09, 0.09, 0.09],
+        color: [0.15, 0.95, 0.75], emissive: [0.15, 0.95, 0.75], unlit: true
+      });
+      dataPulses.push(p);
+    }
+
+    // --- 8D. MOTORIZED ISO TEST CHART STAND (Slides along Z with focusDist!) ---
+    const chartRailBase = envGroup.add(new Node3D({ pos: [0, 0, 3.2] }));
+    addMesh(chartRailBase, GEO.box, { pos: [0, 0.06, 0], scale: [0.32, 0.12, 3.0], color: [0.25, 0.29, 0.36], specular: 0.7 });
+    const chartCart = root.add(new Node3D({ pos: [0, 0, 3.2] }));
+    addMesh(chartCart, GEO.box, { pos: [0, 0.18, 0], scale: [0.58, 0.18, 0.52], color: [0.18, 0.22, 0.28] });
+    addMesh(chartCart, GEO.cyl, { pos: [0, 1.08, 0], scale: [0.09, 1.7, 0.09], color: [0.62, 0.66, 0.74], specular: 0.85 });
+    addMesh(chartCart, GEO.box, { pos: [0, 2.05, 0.04], scale: [1.68, 1.28, 0.06], color: [0.15, 0.17, 0.22] });
+    addMesh(chartCart, GEO.plane, {
+      pos: [0, 2.05, 0], rot: [0, Math.PI, 0], scale: [1.56, 1.16, 1],
+      color: [1, 1, 1], tex: dynChart.tex, specular: 0.15
+    });
+    registerPick('test_chart', chartCart, [0.9, 1.35, 0.35], [0, 1.4, 0], {
+      name: '電動 ISO-12233 光學測試卡座',
+      category: '運轉設備',
+      desc: '搭載精密步進滑軌的標準解析度與 12 色 Macbeth 色卡，前後移動時會同步驅動 Webcam 鏡頭的 VCM 自動對焦。',
+      specs: [['滑軌行程', '0.20 m – 2.50 m'], ['測試圖樣', 'ISO-12233 + 色卡'], ['定位精度', '±0.1 mm'], ['驅動', '閉迴路步進馬達']],
+      actionLabel: '自動掃描對焦距離',
+      onInteract: () => triggerAutoFocusSweep()
+    });
+
+    // --- 8E. ARTICULATED ROBOTIC LASER CALIBRATION ARM ---
+    const robotBase = root.add(new Node3D({ pos: [-2.65, 0, 0.5] }));
+    addMesh(robotBase, GEO.cyl, { pos: [0, 0.25, 0], scale: [0.82, 0.5, 0.82], color: [0.22, 0.25, 0.3], specular: 0.7 });
+    const robotTurret = robotBase.add(new Node3D({ pos: [0, 0.52, 0] }));
+    addMesh(robotTurret, GEO.cyl, { scale: [0.52, 0.28, 0.52], color: [0.92, 0.56, 0.12], specular: 0.75 });
+    const robotArm1 = robotTurret.add(new Node3D({ pos: [0, 0.16, 0] }));
+    addMesh(robotArm1, GEO.box, { pos: [0, 0.65, 0], scale: [0.18, 1.3, 0.18], color: [0.94, 0.62, 0.15], specular: 0.7 });
+    const robotElbow = robotArm1.add(new Node3D({ pos: [0, 1.28, 0] }));
+    addMesh(robotElbow, GEO.sphere, { scale: [0.26, 0.26, 0.26], color: [0.22, 0.25, 0.3], specular: 0.85 });
+    addMesh(robotElbow, GEO.box, { pos: [0.55, 0, 0], scale: [1.1, 0.14, 0.14], color: [0.85, 0.88, 0.92], specular: 0.8 });
+    const robotHead = robotElbow.add(new Node3D({ pos: [1.12, 0, 0] }));
+    addMesh(robotHead, GEO.box, { scale: [0.26, 0.18, 0.22], color: [0.14, 0.16, 0.22] });
+    const robotLaser = addMesh(robotHead, GEO.cyl, {
+      pos: [0.75, 0, 0], rot: [0, 0, Math.PI/2], scale: [0.028, 1.5, 0.028],
+      color: [0.1, 1.0, 0.55], emissive: [0.1, 1.0, 0.55], alpha: 0.75, unlit: true
+    });
+    registerPick('robot_arm', robotBase, [0.95, 1.3, 0.95], [0.3, 1.2, 0], {
+      name: '六軸雷射光軸校準機械臂',
+      category: '運轉設備',
+      desc: '配備 532nm 綠光雷射干涉儀的工業機械手臂，持續量測 Webcam 鏡頭組與 CMOS 感測面的同軸公差。',
+      specs: [['重複精度', '±0.005 mm'], ['雷射波長', '532 nm 綠光'], ['自由度', '6-DOF 伺服'], ['狀態', '點擊可啟停']],
+      actionLabel: '啟動 / 暫停機械臂掃描',
+      onInteract: () => toggleRobot()
+    });
+
+    // --- 8F. ENGINEERING WORKSTATION & DUAL TELEMETRY MONITORS ---
+    const deskGroup = root.add(new Node3D({ pos: [3.65, 0, -1.6], rot: [0, -0.45, 0] }));
+    // Desk tabletop & legs
+    addMesh(deskGroup, GEO.box, { pos: [0, 0.84, 0], scale: [2.5, 0.08, 1.15], color: [0.22, 0.25, 0.31], specular: 0.45 });
+    [[-1.12, -0.46], [1.12, -0.46], [-1.12, 0.46], [1.12, 0.46]].forEach(([lx, lz]) => {
+      addMesh(deskGroup, GEO.box, { pos: [lx, 0.42, lz], scale: [0.08, 0.84, 0.08], color: [0.14, 0.16, 0.2] });
+    });
+    // Left Monitor: ISP Oscilloscope
+    const monL = deskGroup.add(new Node3D({ pos: [-0.58, 1.32, -0.22], rot: [0, 0.14, 0] }));
+    addMesh(monL, GEO.box, { scale: [1.05, 0.68, 0.06], color: [0.09, 0.11, 0.14] });
+    addMesh(monL, GEO.plane, { pos: [0, 0, 0.036], scale: [0.96, 0.60, 1], color: [1,1,1], tex: dynScope.tex, unlit: true });
+    addMesh(monL, GEO.box, { pos: [0, -0.40, -0.02], scale: [0.12, 0.22, 0.08], color: [0.25, 0.28, 0.34] });
+    // Right Monitor: Thermal & Power Diagnostics
+    const monR = deskGroup.add(new Node3D({ pos: [0.58, 1.32, -0.22], rot: [0, -0.14, 0] }));
+    addMesh(monR, GEO.box, { scale: [1.05, 0.68, 0.06], color: [0.09, 0.11, 0.14] });
+    addMesh(monR, GEO.plane, { pos: [0, 0, 0.036], scale: [0.96, 0.60, 1], color: [1,1,1], tex: dynThermal.tex, unlit: true });
+    addMesh(monR, GEO.box, { pos: [0, -0.40, -0.02], scale: [0.12, 0.22, 0.08], color: [0.25, 0.28, 0.34] });
+    // Keyboard & Rotating Cooling Test Fan on Desk
+    addMesh(deskGroup, GEO.box, { pos: [0, 0.90, 0.24], scale: [0.76, 0.03, 0.24], color: [0.12, 0.14, 0.18] });
+    const fanHub = deskGroup.add(new Node3D({ pos: [-1.02, 1.12, 0.28] }));
+    addMesh(fanHub, GEO.torusThin, { scale: [0.34, 0.34, 0.34], color: [0.3, 0.35, 0.42] });
+    const fanBlades = fanHub.add(new Node3D({}));
+    for (let b = 0; b < 4; b++) {
+      addMesh(fanBlades, GEO.box, { rot: [0, 0, b * Math.PI/2], scale: [0.07, 0.28, 0.018], color: [0.22, 0.78, 0.96], specular: 0.8 });
+    }
+    registerPick('workstation', deskGroup, [1.3, 0.9, 0.65], [0, 1.0, 0], {
+      name: '雙螢幕光電診斷工作站',
+      category: '顯示器 / 儀表板',
+      desc: '左螢幕即時繪製 ISP 訊號示波器波形與封包延遲；右螢幕顯示 CMOS 晶片熱像分佈與散熱曲線。',
+      specs: [['左螢幕', 'ISP 訊號示波器'], ['右螢幕', '熱像與功耗診斷'], ['周邊', '主動散熱測試風扇'], ['連線', 'USB 3.2 光纖直連']],
+      actionLabel: '切換特寫視角檢視儀表',
+      onInteract: () => {
+        setCameraPreset('console');
+        sound.playChime(523, 784);
+      }
+    });
+
+    // --- 8G. THREE INTERACTIVE 3D LAB CHARACTERS ---
+    function createCharacter({ id, pos, rotY, coatColor, shirtColor, hairColor, propType, meta }) {
+      const ch = root.add(new Node3D({ name: id, pos, rot: [0, rotY, 0] }));
+      // Legs
+      addMesh(ch, GEO.cyl, { pos: [-0.12, 0.42, 0], scale: [0.14, 0.84, 0.14], color: [0.16, 0.19, 0.26] });
+      addMesh(ch, GEO.cyl, { pos: [0.12, 0.42, 0], scale: [0.14, 0.84, 0.14], color: [0.16, 0.19, 0.26] });
+      // Shoes
+      addMesh(ch, GEO.box, { pos: [-0.12, 0.05, 0.05], scale: [0.14, 0.1, 0.24], color: [0.1, 0.11, 0.13] });
+      addMesh(ch, GEO.box, { pos: [0.12, 0.05, 0.05], scale: [0.14, 0.1, 0.24], color: [0.1, 0.11, 0.13] });
+      // Torso (Lab Coat / Technical Vest)
+      const torso = ch.add(new Node3D({ pos: [0, 1.12, 0] }));
+      addMesh(torso, GEO.box, { scale: [0.44, 0.62, 0.26], color: coatColor, specular: 0.25 });
+      addMesh(torso, GEO.box, { pos: [0, 0.04, 0.135], scale: [0.16, 0.42, 0.02], color: shirtColor });
+      // ID Badge
+      addMesh(torso, GEO.box, { pos: [0.12, 0.12, 0.145], scale: [0.07, 0.10, 0.01], color: [0.2, 0.78, 0.98], emissive: [0.05, 0.25, 0.35] });
+      // Head
+      const head = torso.add(new Node3D({ pos: [0, 0.48, 0] }));
+      addMesh(head, GEO.sphere, { scale: [0.28, 0.31, 0.28], color: [0.94, 0.77, 0.66], specular: 0.2 });
+      // Hair cap
+      addMesh(head, GEO.sphere, { pos: [0, 0.06, -0.02], scale: [0.30, 0.22, 0.30], color: hairColor, specular: 0.3 });
+      // Safety Glasses / Visor
+      addMesh(head, GEO.box, { pos: [0, 0.02, 0.13], scale: [0.24, 0.07, 0.04], color: [0.15, 0.65, 0.95], alpha: 0.65, specular: 0.95 });
+      // Articulated Arms
+      const armL = torso.add(new Node3D({ pos: [-0.28, 0.22, 0] }));
+      addMesh(armL, GEO.cyl, { pos: [0, -0.26, 0], scale: [0.11, 0.56, 0.11], color: coatColor });
+      addMesh(armL, GEO.sphere, { pos: [0, -0.56, 0], scale: [0.11, 0.11, 0.11], color: [0.94, 0.77, 0.66] });
+
+      const armR = torso.add(new Node3D({ pos: [0.28, 0.22, 0] }));
+      addMesh(armR, GEO.cyl, { pos: [0, -0.26, 0], scale: [0.11, 0.56, 0.11], color: coatColor });
+      addMesh(armR, GEO.sphere, { pos: [0, -0.56, 0], scale: [0.11, 0.11, 0.11], color: [0.94, 0.77, 0.66] });
+
+      // Held prop
+      if (propType === 'tablet') {
+        addMesh(armR, GEO.box, { pos: [0, -0.52, 0.16], rot: [-0.5, 0, 0], scale: [0.26, 0.34, 0.025], color: [0.12, 0.15, 0.2] });
+        addMesh(armR, GEO.plane, { pos: [0, -0.51, 0.178], rot: [-0.5, 0, 0], scale: [0.22, 0.28, 1], color: [0.22, 0.85, 1.0], emissive: [0.15, 0.65, 0.95], unlit: true });
+      } else if (propType === 'tool') {
+        addMesh(armR, GEO.cyl, { pos: [0, -0.56, 0.12], rot: [Math.PI/2, 0, 0], scale: [0.045, 0.28, 0.045], color: [0.95, 0.6, 0.15], specular: 0.85 });
+      }
+
+      registerPick(id, ch, [0.42, 0.95, 0.38], [0, 0.95, 0], meta);
+      return { root: ch, torso, head, armL, armR, baseRotY: rotY };
+    }
+
+    const characters = {
+      char_lin: createCharacter({
+        id: 'char_lin', pos: [1.85, 0, 2.35], rotY: -2.45,
+        coatColor: [0.92, 0.94, 0.97], shirtColor: [0.18, 0.52, 0.88], hairColor: [0.14, 0.12, 0.12],
+        propType: 'tablet',
+        meta: {
+          name: '林博士 (Dr. Lin) · 光學設計工程師',
+          category: '可互動人物',
+          desc: '負責多片式非球面鏡頭設計與 MTF 解析度驗證。點擊她會舉起平板並啟動光圈與自動對焦校準測試！',
+          specs: [['專長', '光學鏡頭 / MTF'], ['手持裝備', '光路診斷平板'], ['目前任務', '校準 f/2.0 焦平面'], ['互動', '觸發自動對焦掃描']],
+          actionLabel: '請林博士執行光學校準',
+          onInteract: () => interactCharacter('char_lin')
+        }
+      }),
+      char_chen: createCharacter({
+        id: 'char_chen', pos: [-2.15, 0, 2.15], rotY: 2.35,
+        coatColor: [0.22, 0.34, 0.48], shirtColor: [0.92, 0.56, 0.15], hairColor: [0.18, 0.16, 0.15],
+        propType: 'tool',
+        meta: {
+          name: '陳技師 (Tech. Chen) · 硬體拆解工程師',
+          category: '可互動人物',
+          desc: '專精 Webcam 機構拆解、CMOS 貼合公差與熱管理測試。點擊他會切換立體拆解展開狀態並啟動雷射機械臂！',
+          specs: [['專長', '機構組裝 / CMOS'], ['手持裝備', '精密扭力起子'], ['目前任務', '檢驗散熱鰭片公差'], ['互動', '展開拆解 + 啟動機械臂']],
+          actionLabel: '請陳技師展開拆解檢驗',
+          onInteract: () => interactCharacter('char_chen')
+        }
+      }),
+      char_su: createCharacter({
+        id: 'char_su', pos: [3.25, 0, -0.35], rotY: -2.75,
+        coatColor: [0.88, 0.90, 0.94], shirtColor: [0.58, 0.28, 0.78], hairColor: [0.25, 0.16, 0.12],
+        propType: 'tablet',
+        meta: {
+          name: '蘇主管 (Director Su) · 影像畫質 QA 主管',
+          category: '可互動人物',
+          desc: '在雙螢幕工作站監控 4K60 HDR 串流、ISP 波形與紅外夜視畫質。點擊她會切換夜視/畫質測試模式並播報數據！',
+          specs: [['專長', 'ISP 調校 / 影像 QA'], ['負責站點', '雙螢幕診斷工作站'], ['目前任務', '驗證低光雜訊比'], ['互動', '切換夜視與監控模式']],
+          actionLabel: '請蘇主管切換畫質測試',
+          onInteract: () => interactCharacter('char_su')
+        }
+      })
+    };
+
+    // =========================================================================
+    // 9. CAMERA ORBIT / PAN / ZOOM CONTROLLER (DESKTOP + MOBILE) + TWEENING
+    // =========================================================================
+    const CAM_PRESETS = {
+      panorama: { yaw: 0.58, pitch: 0.34, dist: 9.2, target: [0.2, 1.75, 0.0] },
+      optics:   { yaw: 0.78, pitch: 0.16, dist: 3.4, target: [0.0, 2.05, 0.95] },
+      pcb:      { yaw: -0.95, pitch: 0.22, dist: 3.6, target: [0.0, 2.05, -0.85] },
+      console:  { yaw: 0.35, pitch: 0.24, dist: 4.1, target: [3.4, 1.35, -1.35] },
+      crew:     { yaw: 0.08, pitch: 0.26, dist: 6.8, target: [0.2, 1.35, 1.4] },
+      top:      { yaw: 0.0,  pitch: 1.28, dist: 10.5, target: [0.2, 1.2, 0.0] }
+    };
+
+    const cam = {
+      yaw: CAM_PRESETS.panorama.yaw,
+      pitch: CAM_PRESETS.panorama.pitch,
+      dist: CAM_PRESETS.panorama.dist,
+      target: [...CAM_PRESETS.panorama.target],
+      // Smooth tween goals
+      goalYaw: CAM_PRESETS.panorama.yaw,
+      goalPitch: CAM_PRESETS.panorama.pitch,
+      goalDist: CAM_PRESETS.panorama.dist,
+      goalTarget: [...CAM_PRESETS.panorama.target],
+      pos: [0, 4, 9],
+      viewMat: M4.create(),
+      projMat: M4.create(),
+      viewProj: M4.create(),
+      invViewProj: M4.create()
+    };
+
+    function setCameraPreset(key) {
+      const p = CAM_PRESETS[key] || CAM_PRESETS.panorama;
+      cam.goalYaw = p.yaw;
+      cam.goalPitch = p.pitch;
+      cam.goalDist = p.dist;
+      cam.goalTarget = [...p.target];
+      document.querySelectorAll('.cam-btn').forEach(b => {
+        const active = b.dataset.cam === key;
+        b.classList.toggle('border-[var(--primary)]', active);
+        b.classList.toggle('bg-[var(--primary)]/15', active);
+        b.classList.toggle('border-[var(--border)]', !active);
+      });
+    }
+
+    // Pointer / Touch Controls (Desktop drag+wheel, Mobile 1-finger orbit + 2-finger pinch zoom)
+    const pointers = new Map();
+    let dragMoved = false;
+    let lastPinchDist = 0;
+
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+    canvas.addEventListener('pointerdown', e => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button });
+      dragMoved = false;
+      if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
+    });
+
+    canvas.addEventListener('pointermove', e => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) {
+        // Desktop hover raycast
+        if (e.pointerType === 'mouse') handleHover(e.clientX, e.clientY);
+        return;
+      }
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      if (Math.hypot(dx, dy) > 3) dragMoved = true;
+      prev.x = e.clientX; prev.y = e.clientY;
+
+      if (pointers.size === 1) {
+        if (prev.btn === 2 || e.shiftKey) {
+          // Pan
+          const panSpeed = cam.goalDist * 0.0014;
+          const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+          cam.goalTarget[0] -= (dx * cy) * panSpeed;
+          cam.goalTarget[2] -= (dx * -sy) * panSpeed;
+          cam.goalTarget[1] = Math.max(0.2, Math.min(4.8, cam.goalTarget[1] + dy * panSpeed));
+        } else {
+          // Orbit rotate
+          cam.goalYaw -= dx * 0.0065;
+          cam.goalPitch = Math.max(0.06, Math.min(1.42, cam.goalPitch + dy * 0.006));
+        }
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (lastPinchDist > 0) {
+          const scale = lastPinchDist / Math.max(10, d);
+          cam.goalDist = Math.max(2.2, Math.min(16.5, cam.goalDist * scale));
+        }
+        lastPinchDist = d;
+      }
+    });
+
+    function onPointerEnd(e) {
+      const wasSingle = pointers.size === 1;
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) lastPinchDist = 0;
+      if (wasSingle && !dragMoved && e.type === 'pointerup') {
+        handleClick(e.clientX, e.clientY);
+      }
+    }
+    canvas.addEventListener('pointerup', onPointerEnd);
+    canvas.addEventListener('pointercancel', onPointerEnd);
+
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 1.09 : 0.91;
+      cam.goalDist = Math.max(2.2, Math.min(16.5, cam.goalDist * factor));
+    }, { passive: false });
+
+    // =========================================================================
+    // 10. 3D RAYCASTING (OBB INTERSECTION FOR PICKING PARTS & CHARACTERS)
+    // =========================================================================
+    function getRayFromScreen(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+      const pNear = M4.transformPoint(cam.invViewProj, [nx, ny, -1]);
+      const pFar  = M4.transformPoint(cam.invViewProj, [nx, ny,  1]);
+      let dx = pFar[0]-pNear[0], dy = pFar[1]-pNear[1], dz = pFar[2]-pNear[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      return { o: [pNear[0], pNear[1], pNear[2]], d: [dx/len, dy/len, dz/len] };
+    }
+
+    function intersectRayOBB(ray, item) {
+      const invW = M4.create();
+      if (!M4.invert(invW, item.node.worldMat)) return null;
+      const lo = M4.transformPoint(invW, ray.o);
+      const p2 = [ray.o[0]+ray.d[0], ray.o[1]+ray.d[1], ray.o[2]+ray.d[2]];
+      const lp2 = M4.transformPoint(invW, p2);
+      const ld = [lp2[0]-lo[0], lp2[1]-lo[1], lp2[2]-lo[2]];
+      const [ox, oy, oz] = item.offset;
+      const [hx, hy, hz] = item.bounds;
+      const min = [ox-hx, oy-hy, oz-hz], max = [ox+hx, oy+hy, oz+hz];
+      let tmin = -1e9, tmax = 1e9;
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(ld[i]) < 1e-6) {
+          if (lo[i] < min[i] || lo[i] > max[i]) return null;
+        } else {
+          let t1 = (min[i] - lo[i]) / ld[i];
+          let t2 = (max[i] - lo[i]) / ld[i];
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tmin = Math.max(tmin, t1);
+          tmax = Math.min(tmax, t2);
+          if (tmin > tmax) return null;
+        }
+      }
+      return tmax >= 0 ? Math.max(0, tmin) : null;
+    }
+
+    function pickAt(clientX, clientY) {
+      const ray = getRayFromScreen(clientX, clientY);
+      let bestId = null, bestT = 1e9;
+      for (const id in pickRegistry) {
+        const t = intersectRayOBB(ray, pickRegistry[id]);
+        if (t !== null && t < bestT) {
+          bestT = t; bestId = id;
+        }
+      }
+      return bestId;
+    }
+
+    const hoverLabel = document.getElementById('hoverLabel');
+    const hoverTitle = document.getElementById('hoverTitle');
+    const hoverSub = document.getElementById('hoverSub');
+
+    function handleHover(cx, cy) {
+      const id = pickAt(cx, cy);
+      state.hoveredId = id;
+      if (id) {
+        const meta = pickRegistry[id].meta;
+        canvas.style.cursor = 'pointer';
+        hoverTitle.textContent = meta.name;
+        hoverSub.textContent = '點擊互動';
+        hoverLabel.style.left = cx + 'px';
+        hoverLabel.style.top = cy + 'px';
+        hoverLabel.classList.remove('hidden');
+      } else {
+        canvas.style.cursor = 'grab';
+        hoverLabel.classList.add('hidden');
+      }
+    }
+
+    function handleClick(cx, cy) {
+      const id = pickAt(cx, cy);
+      if (id) {
+        selectObject(id, true);
+      } else {
+        state.selectedId = null;
+      }
+    }
+
+    function selectObject(id, triggerAction = false) {
+      const entry = pickRegistry[id];
+      if (!entry) return;
+      state.selectedId = id;
+      const m = entry.meta;
+      document.getElementById('inspCategory').textContent = m.category;
+      document.getElementById('inspName').textContent = m.name;
+      document.getElementById('inspDesc').textContent = m.desc;
+      const specsEl = document.getElementById('inspSpecs');
+      specsEl.innerHTML = m.specs.map(([k, v]) => `
+        <div class="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/55">
+          <div class="text-[var(--muted-foreground)]">${k}</div>
+          <div class="font-mono font-semibold text-[var(--foreground)] mt-0.5">${v}</div>
+        </div>
+      `).join('');
+      const actBtn = document.getElementById('btnInspAction');
+      actBtn.textContent = m.actionLabel || '執行互動動作';
+      actBtn.classList.remove('hidden');
+      actBtn.onclick = () => m.onInteract && m.onInteract();
+
+      if (triggerAction && m.onInteract) {
+        m.onInteract();
+      } else {
+        sound.playClick(760, 0.05);
+      }
+    }
+
+    // =========================================================================
+    // 11. INTERACTIVE ACTIONS & TOASTS
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(badge, text) {
+      const el = document.getElementById('eventToast');
+      document.getElementById('toastBadge').textContent = badge;
+      document.getElementById('toastText').textContent = text;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+    }
+
+    function togglePrivacy() {
+      state.privacyClosed = !state.privacyClosed;
+      sound.playShutter();
+      const btn = document.getElementById('btnPrivacy');
+      btn.textContent = state.privacyClosed ? '🛡 隱私遮蓋：關(遮蔽)' : '🛡 隱私遮蓋：開';
+      btn.classList.toggle('border-[var(--primary)]', state.privacyClosed);
+      btn.classList.toggle('bg-[var(--primary)]/15', state.privacyClosed);
+      showToast('隱私遮蓋', state.privacyClosed ? '已蓋上磁吸遮光蓋，鏡頭畫面與麥克風已安全遮斷' : '已開啟隱私遮蓋，恢復 4K 影像擷取');
+    }
+
+    function toggleIR() {
+      state.irMode = !state.irMode;
+      sound.playChime(state.irMode ? 440 : 660, state.irMode ? 330 : 880);
+      const btn = document.getElementById('btnIR');
+      btn.textContent = state.irMode ? '👁 紅外夜視：開' : '👁 紅外夜視：關';
+      btn.classList.toggle('border-[var(--primary)]', state.irMode);
+      btn.classList.toggle('bg-[var(--primary)]/15', state.irMode);
+      showToast('IR 夜視', state.irMode ? 'IR-Cut 濾片已移開，啟動 850nm 紅外線夜視補光' : 'IR-Cut 濾片已歸位，恢復日間全彩光譜');
+    }
+
+    function toggleRobot() {
+      state.robotActive = !state.robotActive;
+      sound.playServo(state.robotActive ? 310 : 210, 0.25);
+      const btn = document.getElementById('btnRobot');
+      btn.classList.toggle('border-[var(--primary)]', state.robotActive);
+      btn.classList.toggle('bg-[var(--primary)]/15', state.robotActive);
+      showToast('雷射機械臂', state.robotActive ? '啟動六軸同軸雷射光軸掃描' : '已暫停機械臂校準掃描');
+    }
+
+    function toggleClipTilt() {
+      state.clipTilt = !state.clipTilt;
+      sound.playServo(240, 0.22);
+      const btn = document.getElementById('btnClipTilt');
+      btn.classList.toggle('border-[var(--primary)]', state.clipTilt);
+      btn.classList.toggle('bg-[var(--primary)]/15', state.clipTilt);
+      showToast('阻尼轉軸', state.clipTilt ? '360° 球型夾具執行俯仰耐久測試' : '轉軸已回歸水平校準位置');
+    }
+
+    let focusSweepActive = false;
+    let focusSweepStart = 0;
+    function triggerAutoFocusSweep() {
+      focusSweepActive = true;
+      focusSweepStart = state.time;
+      sound.playServo(380, 0.35);
+      showToast('VCM 對焦', '正在移動 ISO-12233 測試卡與音圈鏡頭進行全行程自動對焦掃描...');
+    }
+
+    function interactCharacter(id) {
+      state.charAnim[id] = 1.0;
+      if (id === 'char_lin') {
+        sound.playChime(659.25, 987.77);
+        triggerAutoFocusSweep();
+        showToast('林博士', '「正在比對 f/' + state.aperture.toFixed(1) + ' 的中心與邊緣 MTF 解析度，自動對焦表現非常銳利！」');
+      } else if (id === 'char_chen') {
+        sound.playServo(290, 0.28);
+        state.targetExplode = state.targetExplode > 0.5 ? 0.15 : 0.92;
+        document.getElementById('sliderExplode').value = Math.round(state.targetExplode * 100);
+        document.getElementById('explodeVal').textContent = Math.round(state.targetExplode * 100) + '%';
+        if (!state.robotActive) toggleRobot();
+        showToast('陳技師', state.targetExplode > 0.5 ? '「已為你展開 8 層立體結構並啟動雷射校準臂，方便檢查 CMOS 與散熱片！」' : '「已完成內部檢查，正在收合總成驗證組裝密合度！」');
+      } else if (id === 'char_su') {
+        sound.playChime(587.33, 880);
+        state.qaFeedMode = (state.qaFeedMode + 1) % 3;
+        toggleIR();
+        showToast('蘇主管', '「已同步更新工作站示波器與 4K 監控牆，您可以切換至工作站視角檢視熱像與雜訊曲線！」');
+      }
+    }
+
+    // =========================================================================
+    // 12. LIVE 2D CANVAS DISPLAYS (VIEWFINDER, OSCILLOSCOPE, THERMAL)
+    // =========================================================================
+    const hudVfCanvas = document.getElementById('hudViewfinder');
+    const hudVfCtx = hudVfCanvas.getContext('2d');
+
+    function updateDynamicDisplays(t) {
+      // 1. Webcam Live Viewfinder (3D Wall Monitor + Right HUD Mirror)
+      const { ctx: vc, canvas: vcan } = dynViewfinder;
+      const W = vcan.width, H = vcan.height;
+
+      if (state.privacyClosed) {
+        vc.fillStyle = '#090b10';
+        vc.fillRect(0, 0, W, H);
+        vc.strokeStyle = 'rgba(239,68,68,0.6)';
+        vc.lineWidth = 3;
+        vc.strokeRect(18, 18, W-36, H-36);
+        vc.fillStyle = '#ef4444';
+        vc.font = 'bold 26px sans-serif';
+        vc.textAlign = 'center';
+        vc.fillText('PRIVACY SHUTTER CLOSED', W/2, H/2 - 6);
+        vc.fillStyle = '#94a3b8';
+        vc.font = '15px monospace';
+        vc.fillText('OPTICAL PATH BLOCKED · HARDWARE MUTE ACTIVE', W/2, H/2 + 24);
+        vc.textAlign = 'left';
+      } else {
+        // Brightness reacts to aperture (lower f-number = brighter)
+        const expFactor = Math.min(1.25, Math.max(0.45, 2.4 / state.aperture));
+        // Sharpness reacts to focus distance near optimal 1.2m
+        const focusErr = Math.abs(state.focusDist - 1.20);
+        const isIR = state.irMode;
+
+        // Background studio gradient
+        const grad = vc.createLinearGradient(0, 0, 0, H);
+        if (isIR) {
+          grad.addColorStop(0, '#071b12'); grad.addColorStop(1, '#103524');
+        } else {
+          grad.addColorStop(0, `rgb(${Math.round(18*expFactor)},${Math.round(28*expFactor)},${Math.round(44*expFactor)})`);
+          grad.addColorStop(1, `rgb(${Math.round(32*expFactor)},${Math.round(46*expFactor)},${Math.round(68*expFactor)})`);
+        }
+        vc.fillStyle = grad;
+        vc.fillRect(0, 0, W, H);
+
+        // Draw simulated target chart in viewfinder (scales with focusDist)
+        const targetScale = Math.max(0.45, Math.min(1.25, 1.35 / Math.max(0.55, state.focusDist)));
+        const tw = 210 * targetScale, th = 148 * targetScale;
+        const tx = (W - tw) / 2, ty = (H - th) / 2 + 4;
+        vc.save();
+        if (focusErr > 0.25) vc.globalAlpha = 0.72;
+        vc.fillStyle = isIR ? '#a7f3d0' : '#eef2f6';
+        vc.fillRect(tx, ty, tw, th);
+        // Star & color bars inside viewfinder target
+        vc.fillStyle = isIR ? '#064e3b' : '#111827';
+        vc.beginPath(); vc.arc(W/2, H/2 + 4, 24 * targetScale, 0, Math.PI*2); vc.fill();
+        vc.fillStyle = isIR ? '#34d399' : '#ef4444';
+        vc.beginPath(); vc.arc(W/2, H/2 + 4, 7 * targetScale, 0, Math.PI*2); vc.fill();
+        const cols = isIR ? ['#6ee7b7','#34d399','#10b981','#059669','#047857','#065f46'] : ['#ef4444','#f59e0b','#10b981','#3b82f6','#8b5cf6','#ec4899'];
+        cols.forEach((col, i) => {
+          vc.fillStyle = col;
+          vc.fillRect(tx + 12*targetScale + i*(30*targetScale), ty + th - 26*targetScale, 24*targetScale, 16*targetScale);
+        });
+        vc.restore();
+
+        // AI Tracking / Autofocus Reticle Box
+        const afCol = focusErr < 0.18 ? '#22c55e' : '#f59e0b';
+        const bx = W/2 - 58, by = H/2 - 44, bw = 116, bh = 96;
+        vc.strokeStyle = afCol; vc.lineWidth = 2.5;
+        const cl = 16;
+        [[bx,by,1,1],[bx+bw,by,-1,1],[bx,by+bh,1,-1],[bx+bw,by+bh,-1,-1]].forEach(([x,y,sx,sy]) => {
+          vc.beginPath(); vc.moveTo(x+sx*cl, y); vc.lineTo(x, y); vc.lineTo(x, y+sy*cl); vc.stroke();
+        });
+        vc.fillStyle = afCol;
+        vc.font = 'bold 12px monospace';
+        vc.fillText(focusErr < 0.18 ? 'AF LOCK 99%' : 'AF SEEKING...', bx, by - 6);
+
+        // Edge-detect overlay if qaFeedMode === 2
+        if (state.qaFeedMode === 2) {
+          vc.strokeStyle = 'rgba(56,189,248,0.75)';
+          vc.lineWidth = 1.5;
+          vc.strokeRect(tx, ty, tw, th);
+        }
+
+        // Top OSD bar
+        vc.fillStyle = 'rgba(0,0,0,0.52)';
+        vc.fillRect(0, 0, W, 30);
+        vc.fillStyle = '#ef4444';
+        vc.beginPath(); vc.arc(18, 15, 5, 0, Math.PI*2); vc.fill();
+        vc.fillStyle = '#f8fafc';
+        vc.font = 'bold 13px monospace';
+        const modeTxt = isIR ? 'IR-850nm' : (state.qaFeedMode === 1 ? 'LOW-LIGHT' : (state.qaFeedMode === 2 ? 'PEAKING' : '4K60 HDR'));
+        vc.fillText(`REC  ${modeTxt}  f/${state.aperture.toFixed(1)}  ISO ${Math.round(100 * state.aperture * 0.7)}  ${state.focusDist.toFixed(2)}m`, 30, 19);
+
+        // Live mini RGB Histogram (bottom-right)
+        vc.fillStyle = 'rgba(0,0,0,0.55)';
+        vc.fillRect(W - 134, H - 56, 124, 46);
+        for (let i = 0; i < 24; i++) {
+          const hVal = 8 + Math.sin(i * 0.45 + t * 2.2) * 10 + Math.cos(i * 0.9 - t) * 8 + 12;
+          vc.fillStyle = isIR ? 'rgba(52,211,153,0.75)' : (i % 3 === 0 ? 'rgba(248,113,113,0.7)' : (i % 3 === 1 ? 'rgba(74,222,128,0.7)' : 'rgba(96,165,250,0.7)'));
+          vc.fillRect(W - 128 + i * 4.8, H - 14 - Math.max(4, hVal), 3.6, Math.max(4, hVal));
+        }
+      }
+      dynViewfinder.upload();
+      // Mirror to HUD viewfinder
+      hudVfCtx.drawImage(vcan, 0, 0, hudVfCanvas.width, hudVfCanvas.height);
+
+      // 2. Workstation Left Monitor: ISP Waveform Oscilloscope
+      const { ctx: sc, canvas: scan } = dynScope;
+      sc.fillStyle = '#09111a';
+      sc.fillRect(0, 0, scan.width, scan.height);
+      sc.strokeStyle = 'rgba(56,189,248,0.16)';
+      sc.lineWidth = 1;
+      for (let x = 0; x < scan.width; x += 32) { sc.beginPath(); sc.moveTo(x,0); sc.lineTo(x,scan.height); sc.stroke(); }
+      for (let y = 0; y < scan.height; y += 32) { sc.beginPath(); sc.moveTo(0,y); sc.lineTo(scan.width,y); sc.stroke(); }
+      sc.fillStyle = '#38bdf8';
+      sc.font = 'bold 14px monospace';
+      sc.fillText('ISP MIPI-CSI2 SIGNAL OSCILLOSCOPE', 14, 24);
+      // 3 RGB waveforms
+      [['#f87171', 82, 2.8, 0], ['#4ade80', 140, 3.4, 1.5], ['#60a5fa', 198, 2.2, 3.1]].forEach(([col, baseY, freq, ph]) => {
+        sc.strokeStyle = col; sc.lineWidth = 2.2;
+        sc.beginPath();
+        for (let x = 12; x < scan.width - 12; x += 4) {
+          const amp = state.privacyClosed ? 2 : 20;
+          const y = baseY + Math.sin(x * 0.04 * freq + t * 5 + ph) * amp * Math.cos(x * 0.012 + t);
+          if (x === 12) sc.moveTo(x, y); else sc.lineTo(x, y);
+        }
+        sc.stroke();
+      });
+      dynScope.upload();
+
+      // 3. Workstation Right Monitor: Thermal & Power Diagnostics
+      const { ctx: tc, canvas: tcan } = dynThermal;
+      tc.fillStyle = '#100c18';
+      tc.fillRect(0, 0, tcan.width, tcan.height);
+      tc.fillStyle = '#f59e0b';
+      tc.font = 'bold 14px monospace';
+      tc.fillText('CMOS & ISP THERMAL DIAGNOSTICS', 14, 24);
+      // Heatmap representation of PCB + CMOS hotspot
+      const hx = 192, hy = 136;
+      const rGrad = tc.createRadialGradient(hx, hy, 10, hx, hy, 96);
+      rGrad.addColorStop(0, '#fef08a');
+      rGrad.addColorStop(0.28, '#f97316');
+      rGrad.addColorStop(0.58, '#db2777');
+      rGrad.addColorStop(0.85, '#4338ca');
+      rGrad.addColorStop(1, '#100c18');
+      tc.fillStyle = rGrad;
+      tc.fillRect(40, 48, 304, 176);
+      tc.strokeStyle = 'rgba(255,255,255,0.45)';
+      tc.strokeRect(156, 102, 72, 68);
+      tc.fillStyle = '#ffffff';
+      tc.font = 'bold 13px monospace';
+      const tempC = (40.8 + Math.sin(t * 0.9) * 0.6 + (state.irMode ? 2.4 : 0)).toFixed(1);
+      tc.fillText(`DIE: ${tempC}°C`, 160, 96);
+      tc.fillText(`PWR: ${(2.35 + (state.irMode ? 0.65 : 0)).toFixed(2)}W`, 14, 242);
+      tc.fillText(`VCM: ${Math.round(52 + state.focusDist * 14)}mA`, 260, 242);
+      dynThermal.upload();
+
+      // Update HUD numeric readouts
+      document.getElementById('metricTemp').textContent = `${tempC} °C`;
+      document.getElementById('metricBw').textContent = state.privacyClosed ? '0.02 Gbps' : `${(3.78 + Math.sin(t * 3) * 0.08).toFixed(2)} Gbps`;
+      document.getElementById('metricVcm').textContent = `${Math.round(48 + state.focusDist * 16)} mA`;
+      const micLvl = state.privacyClosed ? 4 : Math.round(24 + Math.abs(Math.sin(t * 4.3) * 42 + Math.cos(t * 7.1) * 18));
+      document.getElementById('micBar').style.width = micLvl + '%';
+      document.getElementById('metricMic').textContent = state.privacyClosed ? 'MUTE' : `${-48 + Math.round(micLvl * 0.45)} dB`;
+      document.getElementById('hudModeBadge').textContent = state.privacyClosed ? 'STANDBY' : (state.irMode ? 'IR 850nm' : '4K 60fps');
+    }
+
+    // =========================================================================
+    // 13. THEME SYNC & RESIZE HANDLING
+    // =========================================================================
+    let themeColors = {
+      bg: [0.06, 0.08, 0.12],
+      ambSky: [0.24, 0.30, 0.42],
+      ambGround: [0.10, 0.12, 0.17]
+    };
+
+    function syncTheme() {
+      const isLight = document.documentElement.classList.contains('light');
+      if (isLight) {
+        themeColors = {
+          bg: [0.85, 0.89, 0.94],
+          ambSky: [0.58, 0.64, 0.74],
+          ambGround: [0.36, 0.40, 0.48]
+        };
+      } else {
+        themeColors = {
+          bg: [0.055, 0.075, 0.115],
+          ambSky: [0.26, 0.34, 0.48],
+          ambGround: [0.10, 0.13, 0.18]
+        };
+      }
+      drawFloorTexture(isLight);
+    }
+    window.addEventListener('themechange', syncTheme);
+    drawTestChartTexture();
+    syncTheme();
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w; canvas.height = h;
+        gl.viewport(0, 0, w, h);
+      }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // =========================================================================
+    // 14. UI EVENT BINDINGS
+    // =========================================================================
+    const sliderExplode = document.getElementById('sliderExplode');
+    sliderExplode.addEventListener('input', e => {
+      state.autoExplode = false;
+      document.getElementById('btnAutoExplode').textContent = '▶ 自動拆解循環';
+      state.targetExplode = Number(e.target.value) / 100;
+      document.getElementById('explodeVal').textContent = e.target.value + '%';
+    });
+
+    document.getElementById('btnAutoExplode').addEventListener('click', e => {
+      state.autoExplode = !state.autoExplode;
+      e.target.textContent = state.autoExplode ? '⏸ 暫停拆解循環' : '▶ 自動拆解循環';
+      sound.playServo(280, 0.2);
+    });
+
+    document.getElementById('btnToggleRays').addEventListener('click', e => {
+      state.showRays = !state.showRays;
+      e.target.textContent = state.showRays ? '✦ 光路追蹤：開' : '✦ 光路追蹤：關';
+      e.target.classList.toggle('border-[var(--primary)]', state.showRays);
+      e.target.classList.toggle('bg-[var(--primary)]/15', state.showRays);
+      sound.playClick(720, 0.05);
+    });
+
+    document.getElementById('sliderFocus').addEventListener('input', e => {
+      focusSweepActive = false;
+      state.focusDist = Number(e.target.value) / 100;
+      document.getElementById('focusVal').textContent = state.focusDist.toFixed(2) + ' m';
+    });
+
+    document.getElementById('sliderAperture').addEventListener('input', e => {
+      state.aperture = Number(e.target.value) / 10;
+      document.getElementById('apertureVal').textContent = 'f/' + state.aperture.toFixed(1);
+    });
+
+    document.getElementById('btnPrivacy').addEventListener('click', togglePrivacy);
+    document.getElementById('btnIR').addEventListener('click', toggleIR);
+    document.getElementById('btnRobot').addEventListener('click', toggleRobot);
+    document.getElementById('btnClipTilt').addEventListener('click', toggleClipTilt);
+
+    document.getElementById('btnResetCam').addEventListener('click', () => {
+      setCameraPreset('panorama');
+      sound.playChime(523.25, 659.25);
+    });
+
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setCameraPreset(btn.dataset.cam);
+        sound.playClick(620, 0.05);
+      });
+    });
+
+    document.querySelectorAll('.crew-btn').forEach(btn => {
+      btn.addEventListener('click', () => selectObject(btn.dataset.interact, true));
+    });
+
+    document.getElementById('btnAudio').addEventListener('click', () => {
+      const on = sound.toggle();
+      document.getElementById('audioIcon').textContent = on ? '🔊' : '🔇';
+      document.getElementById('audioLabel').textContent = on ? '音效開啟' : '音效關閉';
+    });
+
+    // Toggle HUD panels on mobile or desktop
+    let hudVisible = true;
+    document.getElementById('btnToggleHUD').addEventListener('click', () => {
+      hudVisible = !hudVisible;
+      const left = document.getElementById('leftDock');
+      const right = document.getElementById('rightDock');
+      if (window.innerWidth < 640) {
+        // On mobile, toggle between left controls & right dashboard or hide
+        if (left.classList.contains('hidden') && right.classList.contains('hidden')) {
+          left.classList.remove('hidden');
+        } else if (!left.classList.contains('hidden')) {
+          left.classList.add('hidden');
+          right.classList.remove('hidden');
+          right.classList.add('flex');
+        } else {
+          right.classList.add('hidden');
+          right.classList.remove('flex');
+        }
+      } else {
+        left.classList.toggle('hidden', !hudVisible);
+        right.classList.toggle('hidden', !hudVisible);
+        right.classList.toggle('sm:flex', hudVisible);
+      }
+      sound.playClick(540, 0.04);
+    });
+
+    // =========================================================================
+    // 15. MAIN ANIMATION & RENDER LOOP
+    // =========================================================================
+    const opaqueQueue = [];
+    const transQueue = [];
+
+    function collectRenderables(node, inheritedPick) {
+      if (!node.visible) return;
+      const pid = node.pickId || inheritedPick;
+      if (node.geo) {
+        const entry = { node, pid };
+        if (node.alpha < 0.99) transQueue.push(entry);
+        else opaqueQueue.push(entry);
+      }
+      for (let i = 0; i < node.children.length; i++) {
+        collectRenderables(node.children[i], pid);
+      }
+    }
+
+    function drawMeshItem(item) {
+      const n = item.node;
+      const g = n.geo;
+      gl.uniformMatrix4fv(loc.uModel, false, n.worldMat);
+      gl.uniformMatrix3fv(loc.uNormalMat, false, n.normalMat);
+      gl.uniform3fv(loc.uColor, n.color);
+      gl.uniform3fv(loc.uEmissive, n.emissive);
+      gl.uniform1f(loc.uAlpha, n.alpha);
+      gl.uniform1f(loc.uSpecular, n.specular);
+      gl.uniform1f(loc.uShininess, n.shininess);
+      gl.uniform1f(loc.uUnlit, n.unlit ? 1.0 : 0.0);
+
+      let hl = 0.0;
+      if (item.pid && item.pid === state.selectedId) hl = 0.65;
+      else if (item.pid && item.pid === state.hoveredId) hl = 0.35;
+      gl.uniform1f(loc.uHighlight, hl);
+
+      if (n.tex) {
+        gl.uniform1f(loc.uUseTex, 1.0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, n.tex);
+        gl.uniform1i(loc.uTex, 0);
+      } else {
+        gl.uniform1f(loc.uUseTex, 0.0);
+      }
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.posBuf);
+      gl.enableVertexAttribArray(loc.aPos);
+      gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.normBuf);
+      gl.enableVertexAttribArray(loc.aNorm);
+      gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.uvBuf);
+      gl.enableVertexAttribArray(loc.aUv);
+      gl.vertexAttribPointer(loc.aUv, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.idxBuf);
+      gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    let lastTime = performance.now();
+    let lastTexUpdate = 0;
+    let fpsFrames = 0, fpsTimer = 0;
+
+    function tick(now) {
+      requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      state.time += dt;
+      const t = state.time;
+
+      // FPS Counter
+      fpsFrames++; fpsTimer += dt;
+      if (fpsTimer >= 0.6) {
+        document.getElementById('fpsReadout').textContent = `WebGL ${Math.round(fpsFrames / fpsTimer)} FPS`;
+        fpsFrames = 0; fpsTimer = 0;
+      }
+
+      // Smooth Explode Animation
+      if (state.autoExplode) {
+        state.targetExplode = 0.5 + 0.5 * Math.sin(t * 0.75);
+        const pct = Math.round(state.targetExplode * 100);
+        sliderExplode.value = pct;
+        document.getElementById('explodeVal').textContent = pct + '%';
+      }
+      state.explode += (state.targetExplode - state.explode) * Math.min(1, dt * 7);
+
+      // Smooth Autofocus Sweep
+      if (focusSweepActive) {
+        const elapsed = t - focusSweepStart;
+        if (elapsed < 2.6) {
+          state.focusDist = 1.2 + Math.sin(elapsed * 2.4) * 0.85;
+          document.getElementById('sliderFocus').value = Math.round(state.focusDist * 100);
+          document.getElementById('focusVal').textContent = state.focusDist.toFixed(2) + ' m';
+        } else {
+          state.focusDist = 1.20;
+          document.getElementById('sliderFocus').value = 120;
+          document.getElementById('focusVal').textContent = '1.20 m';
+          focusSweepActive = false;
+        }
+      }
+
+      // Update Webcam 8-Layer Exploded Positions + Subtle Levitation Bob
+      webcamRoot.pos[1] = 2.05 + Math.sin(t * 1.4) * 0.035;
+      for (const k in wcLayers) {
+        const L = wcLayers[k];
+        L.node.pos[2] = L.baseZ + (L.explodeZ - L.baseZ) * state.explode;
+      }
+
+      // Privacy cover slide/flip animation
+      const pGoal = state.privacyClosed ? 1 : 0;
+      state.privacyAnim += (pGoal - state.privacyAnim) * Math.min(1, dt * 8);
+      privacyCap.pos[1] = (1 - state.privacyAnim) * 0.52;
+      privacyCap.rot[0] = (1 - state.privacyAnim) * -0.85;
+
+      // VCM lens micro-focus translation along Z
+      vcmGroup.pos[2] = (state.focusDist - 1.2) * 0.06;
+
+      // Aperture iris blades scale/angle based on f-number
+      const apNorm = (state.aperture - 1.8) / (8.0 - 1.8); // 0=wide open, 1=closed down
+      irisBlades.forEach((b, i) => {
+        const a = (i / 6) * Math.PI * 2;
+        const rad = 0.25 - apNorm * 0.09;
+        b.pos[0] = Math.cos(a) * rad;
+        b.pos[1] = Math.sin(a) * rad;
+        b.rot[2] = a + apNorm * 0.42;
+      });
+
+      // IR-Cut filter slide & IR LED glow
+      irGlass.pos[0] += ((state.irMode ? 0.58 : 0) - irGlass.pos[0]) * Math.min(1, dt * 8);
+      irLeds.forEach(led => {
+        led.emissive = state.irMode ? [0.95, 0.12, 0.35] : [0.04, 0, 0.02];
+      });
+
+      // Tally LED & Rec indicator
+      const recPulse = 0.65 + 0.35 * Math.sin(t * 4);
+      tallyLed.emissive = state.privacyClosed ? [0.15, 0.15, 0.18] : [1.0 * recPulse, 0.15, 0.18];
+      document.getElementById('recIndicator').style.opacity = state.privacyClosed ? '0.2' : '1';
+
+      // Clip tilt test
+      const tiltGoal = state.clipTilt ? Math.sin(t * 2.2) * 0.38 : 0;
+      state.clipTiltAnim += (tiltGoal - state.clipTiltAnim) * Math.min(1, dt * 6);
+      clipPivot.rot[0] = state.clipTiltAnim;
+
+      // Optical Light Ray Cone visibility
+      opticalRays.visible = state.showRays && !state.privacyClosed;
+
+      // ISO Test Chart Cart moves along Z with focusDist
+      chartCart.pos[2] = 2.15 + state.focusDist * 1.15;
+
+      // Robotic Calibration Arm articulated motion
+      if (state.robotActive) {
+        robotTurret.rot[1] = Math.sin(t * 0.9) * 0.55 - 0.18;
+        robotArm1.rot[2] = -0.22 + Math.sin(t * 1.4) * 0.12;
+        robotElbow.rot[2] = 0.28 + Math.cos(t * 1.4) * 0.14;
+        robotLaser.visible = true;
+      } else {
+        robotLaser.visible = false;
+      }
+
+      // Desk Cooling Fan spins continuously
+      fanBlades.rot[2] = t * 14.0;
+      pedRing.rot[2] = t * 0.4;
+
+      // Animated USB-C Data Packets travelling from Rear Housing to Workstation
+      const pStart = [0, 1.9, wcLayers.rear.node.pos[2] - 0.25];
+      const pMid   = [1.4, 0.35, -2.6];
+      const pEnd   = [3.2, 0.92, -1.6];
+      dataPulses.forEach((dp, i) => {
+        const u = ((t * 0.65 + i / dataPulses.length) % 1);
+        const inv = 1 - u;
+        dp.pos[0] = inv*inv*pStart[0] + 2*inv*u*pMid[0] + u*u*pEnd[0];
+        dp.pos[1] = inv*inv*pStart[1] + 2*inv*u*pMid[1] + u*u*pEnd[1];
+        dp.pos[2] = inv*inv*pStart[2] + 2*inv*u*pMid[2] + u*u*pEnd[2];
+        dp.visible = !state.privacyClosed;
+      });
+
+      // Interactive Character Idle & Action Animations
+      Object.keys(characters).forEach((cid, idx) => {
+        const ch = characters[cid];
+        const act = state.charAnim[cid];
+        if (act > 0) state.charAnim[cid] = Math.max(0, act - dt * 0.55);
+        // Subtle idle breathing & head glance
+        ch.torso.pos[1] = 1.12 + Math.sin(t * 2.1 + idx * 1.7) * 0.015;
+        ch.head.rot[1] = Math.sin(t * 0.9 + idx * 2.2) * 0.22;
+        // Raised arm gesture when interacted with
+        const wave = Math.sin(act * Math.PI);
+        ch.armR.rot[0] = -0.35 - wave * 0.95;
+        ch.armL.rot[0] = Math.sin(t * 1.6 + idx) * 0.08 - wave * 0.25;
+        ch.root.rot[1] = ch.baseRotY + wave * 0.28;
+      });
+
+      // Smooth Camera Interpolation
+      const kCam = Math.min(1, dt * 9);
+      cam.yaw += (cam.goalYaw - cam.yaw) * kCam;
+      cam.pitch += (cam.goalPitch - cam.pitch) * kCam;
+      cam.dist += (cam.goalDist - cam.dist) * kCam;
+      for (let i = 0; i < 3; i++) cam.target[i] += (cam.goalTarget[i] - cam.target[i]) * kCam;
+
+      cam.pos[0] = cam.target[0] + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist;
+      cam.pos[1] = cam.target[1] + Math.sin(cam.pitch) * cam.dist;
+      cam.pos[2] = cam.target[2] + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist;
+
+      M4.perspective(cam.projMat, 45 * Math.PI / 180, canvas.width / Math.max(1, canvas.height), 0.15, 65.0);
+      M4.lookAt(cam.viewMat, cam.pos, cam.target, [0, 1, 0]);
+      M4.multiply(cam.viewProj, cam.projMat, cam.viewMat);
+      M4.invert(cam.invViewProj, cam.viewProj);
+
+      // Update Dynamic 2D Canvas Textures at ~18Hz
+      if (now - lastTexUpdate > 55) {
+        updateDynamicDisplays(t);
+        lastTexUpdate = now;
+      }
+
+      // Update Scene Graph Matrices
+      root.updateWorld(null);
+
+      // Render WebGL Scene
+      gl.clearColor(themeColors.bg[0], themeColors.bg[1], themeColors.bg[2], 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      gl.useProgram(prog);
+      gl.uniformMatrix4fv(loc.uViewProj, false, cam.viewProj);
+      gl.uniform3fv(loc.uCamPos, cam.pos);
+      gl.uniform3fv(loc.uFogColor, themeColors.bg);
+      gl.uniform3fv(loc.uAmbSky, themeColors.ambSky);
+      gl.uniform3fv(loc.uAmbGround, themeColors.ambGround);
+
+      // 4 Dynamic Point Lights
+      const tallyLightCol = state.privacyClosed ? [0.05, 0.05, 0.08] : (state.irMode ? [1.2, 0.15, 0.45] : [0.95, 0.25, 0.25]);
+      gl.uniform3fv(loc.uPointPos, new Float32Array([
+        0.0, 4.6, 1.2,                           // Overhead studio key
+        0.0, 0.7, 0.0,                           // Pedestal cyan ring uplight
+        0.3, 2.2, wcLayers.bezel.node.pos[2]+0.4,// Tally / IR glow
+        3.2, 1.8, -1.2                           // Workstation glow
+      ]));
+      gl.uniform3fv(loc.uPointCol, new Float32Array([
+        1.15, 1.15, 1.22,
+        0.25, 0.85, 1.15,
+        tallyLightCol[0], tallyLightCol[1], tallyLightCol[2],
+        0.35, 0.72, 1.0
+      ]));
+
+      opaqueQueue.length = 0;
+      transQueue.length = 0;
+      collectRenderables(root, null);
+
+      // Pass 1: Opaque
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      for (let i = 0; i < opaqueQueue.length; i++) drawMeshItem(opaqueQueue[i]);
+
+      // Pass 2: Transparent (sorted back-to-front)
+      transQueue.sort((a, b) => {
+        const wa = a.node.worldMat, wb = b.node.worldMat;
+        const da = (wa[12]-cam.pos[0])**2 + (wa[13]-cam.pos[1])**2 + (wa[14]-cam.pos[2])**2;
+        const db = (wb[12]-cam.pos[0])**2 + (wb[13]-cam.pos[1])**2 + (wb[14]-cam.pos[2])**2;
+        return db - da;
+      });
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      for (let i = 0; i < transQueue.length; i++) drawMeshItem(transQueue[i]);
+      gl.depthMask(true);
+    }
+
+    // Start render loop
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>
